@@ -26,17 +26,29 @@ number: `true` does not satisfy `"type": "number"`, and `1` does not equal `true
 
 ### Canonical JSON and hashes
 
-Canonical JSON, used for `state_hash`, `case_hash` and every future checksum:
+Canonical JSON is **RFC 8785 (JSON Canonicalization Scheme, JCS)**, used for `state_hash`, `case_hash`, every
+line the stores write and every future checksum:
 
-- object keys sorted (by Unicode code point),
-- compact separators: `,` and `:` with no spaces,
-- UTF-8, no `\u`-escaping of non-ASCII,
-- a number with an integral value is written as an integer (`1.0` → `1`, `-0.0` → `0`); other finite floats use
-  the shortest round-trip representation (Python `repr` and node `JSON.stringify` agree on finite numbers).
+- numbers are IEEE-754 doubles, serialized as ECMAScript `Number.prototype.toString` does: the shortest
+  round-trip digits, exponential form when `|x| >= 1e21` or `|x| < 1e-6` (written `1e-7`, `1e+21`), `-0` → `0`,
+  an integral value written without a fraction (`1.0` → `1`). An `int` outside ±2^53 is refused (`ValueError`),
+  not silently rounded to a double;
+- object keys sorted by **UTF-16 code units** (in Python: `key.encode("utf-16-be")` as the sort key), not by
+  Unicode code points: U+1F600 (a surrogate pair, D83D…) sorts before U+FFFF;
+- strings escape only `"`, `\` and control characters below 0x20 — the short forms `\b \f \n \r \t`, otherwise
+  `\u00xx` with lowercase hex; every other character, including U+2028 and non-ASCII, appears as itself;
+- compact separators: `,` and `:` with no spaces; UTF-8.
 
 Non-finite numbers (`NaN`, `Infinity`) are refused at the JSON boundary; they never reach canonical JSON.
 
+The shared vectors live in `conformance/vectors/canonical.json`: each implementation must reproduce every
+`canonical` string from its `value`, and refuse the `refused_ints` texts.
+
 A hash is `"sha256:" + the first 16 hex digits` of SHA-256 over the UTF-8 bytes of the canonical JSON.
+
+**Known limitation (deferred):** the Python validator resolves `schemas/` relative to the source tree, which
+works for an editable install and for running from `src/`; a non-editable wheel would need the schemas packaged
+inside the package. The package is not published, so this is deferred until publication.
 
 ### Messages
 
