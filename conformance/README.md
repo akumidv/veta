@@ -46,8 +46,10 @@ expect_journal = [{ask_id = "a-1", answer = "yes"}]   # optional: expected journ
 
 ## Shared behaviour the scenarios pin down
 
-Format conventions live in `schemas/README.md`. The lexical kNN's scoring, which both implementations must
-reproduce exactly:
+Format conventions live in `schemas/README.md`; the canonical JSON vectors both implementations check
+themselves against live in `vectors/canonical.json`. The lexical kNN's scoring below is **normative** (confirmed
+by the owner): both implementations must reproduce it exactly, including every tie-break —
+`r3r4/knn-tie-breaks.toml` makes each tie-break fire observably.
 
 - Tokens: lower-case, `\w+` with Unicode word characters.
 - BM25 with `k1 = 1.2`, `b = 0.75`; `idf(t) = ln(1 + (N − df + 0.5) / (df + 0.5))`; a document's score is the
