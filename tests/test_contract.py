@@ -4,9 +4,11 @@ import json
 import re
 
 import jsonschema
+import pytest
 
 from conftest import REPO, ask, without_cost
 from veta import Engine
+from veta.contract import parse_json
 from veta.validate import load_schema, validate
 
 
@@ -38,6 +40,17 @@ def test_ask_id_made(make_config, cli):
     code, out = cli(config, "ask", [ask()])
     assert code == 0
     assert re.fullmatch(r"a-[0-9a-f]{12}", out[0]["ask_id"])
+
+
+def test_parse_int_beyond_double_refused():
+    for line in (
+        '{"schema":"veta.ask","point":"p","case":{"features":{"n":9007199254740993}}}',
+        '{"schema":"veta.ask","point":"p","case":{},"budget":{"calls":9007199254740993}}',
+        '{"schema":"veta.outcome","ask_id":"a-1","value":-9007199254740993,"source":"v"}',
+    ):
+        with pytest.raises(ValueError, match=r"beyond 2\^53"):
+            parse_json(line)
+    assert parse_json('{"n":9007199254740992}')["n"] == 2**53
 
 
 def test_api_equals_cli(make_config, cli):

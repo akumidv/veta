@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { Engine } from "./index.mjs";
+import { parseJson } from "./contract.mjs";
 import { loadSchema, validate } from "./validate.mjs";
 import { REPO, ask, cli, makeConfig, withoutCost, workspace } from "./support.mjs";
 
@@ -39,6 +40,17 @@ test("test_ask_id_made", (t) => {
   const [code, out] = cli(config, "ask", [ask()]);
   assert.equal(code, 0);
   assert.match(out[0].ask_id, /^a-[0-9a-f]{12}$/);
+});
+
+test("test_parse_int_beyond_double_refused", () => {
+  for (const line of [
+    '{"schema":"veta.ask","point":"p","case":{"features":{"n":9007199254740993}}}',
+    '{"schema":"veta.ask","point":"p","case":{},"budget":{"calls":9007199254740993}}',
+    '{"schema":"veta.outcome","ask_id":"a-1","value":-9007199254740993,"source":"v"}',
+  ]) {
+    assert.throws(() => parseJson(line), SyntaxError, line);
+  }
+  assert.equal(parseJson('{"n":9007199254740992}').n, 2 ** 53);
 });
 
 test("test_api_equals_cli", (t) => {

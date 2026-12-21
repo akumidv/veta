@@ -38,4 +38,10 @@ def parse_json(line):
     def refuse(token):
         raise ValueError(f"non-finite number: {token}")
 
-    return json.loads(line, parse_constant=refuse)
+    def parse_int(token):
+        value = int(token)
+        if abs(value) > 2**53:
+            raise ValueError(f"integer beyond 2^53, not an IEEE-754 double: {token}")
+        return value
+
+    return json.loads(line, parse_constant=refuse, parse_int=parse_int)
