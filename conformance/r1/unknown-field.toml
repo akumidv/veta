@@ -1,0 +1,24 @@
+# R1.5 — an unknown field is ignored: the same answer with and without it.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-plain","point":"p.choice","case":{"facts":{"severity":"4"}}}',
+  '{"schema":"veta.ask","ask_id":"a-extra","point":"p.choice","case":{"facts":{"severity":"4"}},"priority":"high"}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-plain", answer = "yes", rule_answer = "yes"},
+  {schema = "veta.answer", ask_id = "a-extra", answer = "yes", rule_answer = "yes"},
+]

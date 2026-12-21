@@ -1,0 +1,28 @@
+# A point id in the config and in a points file is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[points]
+files = ["points.toml"]
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+'''
+
+[files]
+"points.toml" = '''
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","point":"p.choice","case":{}}']
+exit = 2
+expect = [{schema = "veta.error"}]

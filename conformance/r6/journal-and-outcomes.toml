@@ -1,0 +1,51 @@
+# R6.1, R6.3 — asks journal one line each; outcomes append, late and numeric ones included.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}
+
+[point."p.number"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 3.5}
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-one","point":"p.choice","case":{"features":{"severity":1}}}',
+  '{"schema":"veta.ask","ask_id":"a-two","point":"p.choice","case":{"features":{"severity":4}}}',
+  '{"schema":"veta.ask","ask_id":"a-num","point":"p.number","case":{}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-one", answer = "no"},
+  {schema = "veta.answer", ask_id = "a-two", answer = "yes"},
+  {schema = "veta.answer", ask_id = "a-num", answer = 3.5},
+]
+expect_journal = [
+  {schema = "veta.journal", ask_id = "a-one", answer = "no"},
+  {schema = "veta.journal", ask_id = "a-two", answer = "yes"},
+  {schema = "veta.journal", ask_id = "a-num", answer = 3.5},
+]
+
+[[step]]
+command = "outcome"
+stdin = [
+  '{"schema":"veta.outcome","ask_id":"a-two","label":"yes","source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-num","value":2.5,"source":"verifier"}',
+  '{"schema":"veta.outcome","ask_id":"a-late","label":"no","source":"owner","labeller":"a-script"}',
+]
+exit = 0
+expect = []
+
+[[step]]
+command = "outcome"
+stdin = ['{"schema":"veta.outcome","ask_id":"a-two","source":"gate"}']
+exit = 2
+expect = [{schema = "veta.error", ask_id = "a-two"}]

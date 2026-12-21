@@ -1,0 +1,19 @@
+# R2.1 — the journal lands next to the config, not in the working directory.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-rel","point":"p.choice","case":{}}']
+exit = 0
+expect = [{schema = "veta.answer", ask_id = "a-rel"}]
+expect_journal = [{ask_id = "a-rel", point = "p.choice"}]

@@ -1,0 +1,22 @@
+# R2.4 — a decider that cannot answer the point's type is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."knn-lexical:default"]
+kind = "knn-lexical"
+
+[point."p.number"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 3.5}
+deciders = ["knn-lexical:default"]
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","point":"p.number","case":{}}']
+exit = 2
+expect = [{schema = "veta.error"}]
