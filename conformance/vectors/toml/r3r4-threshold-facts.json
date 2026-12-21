@@ -1,0 +1,79 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[point.\"p.sev\"]\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"threshold\", fact = \"severity\", at_least = 3, then = \"yes\", else = \"no\"}\n",
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-str\",\"point\":\"p.sev\",\"case\":{\"facts\":{\"severity\":\"4\"}}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-fullwidth\",\"point\":\"p.sev\",\"case\":{\"facts\":{\"severity\":\"４\"}}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-word\",\"point\":\"p.sev\",\"case\":{\"facts\":{\"severity\":\"abc\"}}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-missing\",\"point\":\"p.sev\",\"case\":{}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-features-win\",\"point\":\"p.sev\",\"case\":{\"features\":{\"severity\":1},\"facts\":{\"severity\":\"9\"}}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-features-bad\",\"point\":\"p.sev\",\"case\":{\"features\":{\"severity\":\"9\"},\"facts\":{\"severity\":\"9\"}}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-underscore\",\"point\":\"p.sev\",\"case\":{\"facts\":{\"severity\":\"1_0\"}}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-space\",\"point\":\"p.sev\",\"case\":{\"facts\":{\"severity\":\" 3 \"}}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-float\",\"point\":\"p.sev\",\"case\":{\"facts\":{\"severity\":\"3.0\"}}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-empty\",\"point\":\"p.sev\",\"case\":{\"facts\":{\"severity\":\"\"}}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-numeric-fact\",\"point\":\"p.sev\",\"case\":{\"facts\":{\"severity\":4}}}"
+      ],
+      "exit": 0,
+      "expect": [
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-str",
+          "answer": "yes"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-fullwidth",
+          "answer": "yes"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-word",
+          "answer": "no"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-missing",
+          "answer": "no"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-features-win",
+          "answer": "no"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-features-bad",
+          "answer": "no"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-underscore",
+          "answer": "yes"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-space",
+          "answer": "yes"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-float",
+          "answer": "yes"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-empty",
+          "answer": "no"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-numeric-fact",
+          "answer": "no"
+        }
+      ]
+    }
+  ]
+}

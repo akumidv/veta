@@ -86,8 +86,24 @@ export function checkRule(rule, answerType) {
 // optional fraction and exponent; anything else (empty, words, inf, nan) is not a number.
 const PYTHON_FLOAT = /^[+-]?(\d(_?\d)*(\.(\d(_?\d)*)?)?|\.\d(_?\d)*)([eE][+-]?\d(_?\d)*)?$/;
 
+// Python float() accepts every Unicode decimal digit (Nd), not just ASCII;
+// each Nd run is ten contiguous code points starting at the script's zero.
+function asciiDigits(text) {
+  let out = "";
+  for (const ch of text) {
+    if (/\p{Nd}/u.test(ch)) {
+      let zero = ch.codePointAt(0);
+      while (/\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero--;
+      out += String(ch.codePointAt(0) - zero);
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function parseFloatLikePython(text) {
-  const trimmed = text.trim();
+  const trimmed = asciiDigits(text.trim());
   if (!PYTHON_FLOAT.test(trimmed)) return null;
   const value = Number(trimmed.replaceAll("_", ""));
   return Number.isFinite(value) ? value : null;
