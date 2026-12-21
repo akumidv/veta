@@ -1,0 +1,47 @@
+# R16.2 — one material: asks and outcomes alternate between the two CLIs in one
+# local store. In twin mode the cli tags route the steps (A = Python, B = node);
+# in single-CLI mode the tags are ignored and one CLI runs everything. The check:
+# an ask through the other CLI does not fall on the existing journal and appends
+# its line; the runner also demands one state_hash per point across the twins.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}
+'''
+
+[[step]]
+command = "ask"
+cli = "A"
+stdin = ['{"schema":"veta.ask","ask_id":"a-x1","point":"p.choice","case":{"features":{"severity":1}}}']
+exit = 0
+expect = [{schema = "veta.answer", ask_id = "a-x1", answer = "no"}]
+expect_journal = [{ask_id = "a-x1", answer = "no"}]
+
+[[step]]
+command = "ask"
+cli = "B"
+stdin = ['{"schema":"veta.ask","ask_id":"a-x2","point":"p.choice","case":{"features":{"severity":4}}}']
+exit = 0
+expect = [{schema = "veta.answer", ask_id = "a-x2", answer = "yes"}]
+expect_journal = [{ask_id = "a-x1", answer = "no"}, {ask_id = "a-x2", answer = "yes"}]
+
+[[step]]
+command = "outcome"
+cli = "A"
+stdin = ['{"schema":"veta.outcome","ask_id":"a-x1","label":"no","source":"gate"}']
+exit = 0
+expect = []
+
+[[step]]
+command = "ask"
+cli = "B"
+stdin = ['{"schema":"veta.ask","ask_id":"a-x3","point":"p.choice","case":{"features":{"severity":5}}}']
+exit = 0
+expect = [{schema = "veta.answer", ask_id = "a-x3", answer = "yes"}]
+expect_journal = [{ask_id = "a-x1"}, {ask_id = "a-x2"}, {ask_id = "a-x3", answer = "yes"}]
