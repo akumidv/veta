@@ -1,8 +1,10 @@
 """R4.3 — lexical kNN answers from labelled cases, standard library only."""
 
-from conftest import ask
+import json
+
+from conftest import REPO, ask
 from test_engine import CASES, KNN_CONFIG
-from veta.knn import load_cases
+from veta.knn import load_cases, tokens
 
 
 def test_lexical_knn(make_config, cli):
@@ -55,3 +57,9 @@ def test_case_cache_torn_tail(tmp_path):
     path.parent.mkdir(parents=True)
     path.write_text(CASES + '{"case_hash": "sha256:0', encoding="utf-8")
     assert len(load_cases(tmp_path, "p")) == 5
+
+
+def test_token_vectors():
+    data = json.loads((REPO / "conformance" / "vectors" / "tokens.json").read_text(encoding="utf-8"))
+    for vector in data["vectors"]:
+        assert tokens(vector["text"]) == vector["tokens"], vector["text"]
