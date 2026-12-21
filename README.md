@@ -59,8 +59,8 @@ implementations, one contract, one conformance corpus:
 
 ## Layout
 
-The layout the repository grows into; today the Python slice exists — `schemas/`, `src/veta/`, `tests/`,
-`conformance/` — beside `docs/`; the node twin is next.
+The layout the repository grows into; today both slices exist — `schemas/`, `src/veta/`, `js/`, `tests/`,
+`conformance/` — beside `docs/`.
 
 ```
 veta/
