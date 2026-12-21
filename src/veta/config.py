@@ -1,5 +1,6 @@
 """One configuration file; points from its tables and from the files it names."""
 
+import math
 import tomllib
 from pathlib import Path
 
@@ -62,8 +63,15 @@ def _check_point(point_id, point, models):
             )
         if kind == "knn-lexical":
             k = model.get("k", 5)
-            if not isinstance(k, int) or isinstance(k, bool) or k < 1:
+            if (
+                isinstance(k, bool)
+                or not isinstance(k, (int, float))
+                or not math.isfinite(k)
+                or not float(k).is_integer()
+                or k < 1
+            ):
                 raise VetaError(error(f"model '{model_id}': k must be a positive integer"))
+            model["k"] = int(k)
     champion = point.get("champion", "rule")
     if champion != "rule" and champion not in deciders:
         raise VetaError(error(f"point '{point_id}': champion '{champion}' is not 'rule' or one of its deciders"))

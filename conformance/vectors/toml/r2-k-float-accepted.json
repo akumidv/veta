@@ -1,0 +1,29 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[models.\"knn-lexical:default\"]\nkind = \"knn-lexical\"\nk = 5.0\n\n[point.\"p.k\"]\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"constant\", value = \"no\"}\ndeciders = [\"knn-lexical:default\"]\nchampion = \"knn-lexical:default\"\n",
+  "files": {
+    "r/cases/p.k.jsonl": "{\"case_hash\":\"sha256:0000000000000000\",\"text\":\"alpha beta\",\"label\":\"yes\",\"source\":\"gate\"}\n"
+  },
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-k\",\"point\":\"p.k\",\"case\":{\"text\":\"alpha beta\"},\"want\":{\"explain\":true}}"
+      ],
+      "exit": 0,
+      "expect": [
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-k",
+          "answer": "yes",
+          "confidence": 1.0,
+          "explain": "1 of 1 nearest labelled cases say yes (k=5)",
+          "answered_by": {
+            "decider": "knn-lexical",
+            "model": "knn-lexical:default",
+            "params": "default"
+          }
+        }
+      ]
+    }
+  ]
+}

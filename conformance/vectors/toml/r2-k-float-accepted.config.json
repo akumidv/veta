@@ -1,0 +1,31 @@
+{
+  "schema": "veta.config",
+  "stores": {
+    "local": "r"
+  },
+  "models": {
+    "knn-lexical:default": {
+      "kind": "knn-lexical",
+      "k": 5.0
+    }
+  },
+  "point": {
+    "p.k": {
+      "answer": {
+        "type": "choice",
+        "values": [
+          "yes",
+          "no"
+        ]
+      },
+      "rule": {
+        "kind": "constant",
+        "value": "no"
+      },
+      "deciders": [
+        "knn-lexical:default"
+      ],
+      "champion": "knn-lexical:default"
+    }
+  }
+}

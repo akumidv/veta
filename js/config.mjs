@@ -69,9 +69,10 @@ function checkPoint(pointId, point, models) {
     }
     if (kind === "knn-lexical") {
       const k = model.k ?? 5;
-      if (typeof k !== "number" || !Number.isInteger(k) || k < 1) {
+      if (typeof k !== "number" || !Number.isFinite(k) || !Number.isInteger(k) || k < 1) {
         throw new VetaError(error(`model '${modelId}': k must be a positive integer`));
       }
+      model.k = Math.trunc(k);
     }
   }
   const champion = point.champion ?? "rule";

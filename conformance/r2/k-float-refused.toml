@@ -1,0 +1,23 @@
+# R2 — a non-integral k is refused at load in both implementations.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."knn-lexical:default"]
+kind = "knn-lexical"
+k = 5.5
+
+[point."p.k"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["knn-lexical:default"]
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-k","point":"p.k","case":{"text":"alpha beta"}}']
+exit = 2
+expect = [{schema = "veta.error"}]

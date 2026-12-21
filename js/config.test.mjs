@@ -95,3 +95,30 @@ test("test_match_pattern_subset_refused", (t) => {
   const ok = template.replace("{pattern}", JSON.stringify("^flurb-[0-9]+$"));
   new Engine(makeConfig(root, { text: ok, folder: "pat-ok" }));
 });
+
+test("test_k_integral_float", (t) => {
+  const root = workspace(t);
+  const template = `schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."knn-lexical:default"]
+kind = "knn-lexical"
+k = {k}
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["knn-lexical:default"]
+`;
+  const engine = new Engine(makeConfig(root, { text: template.replace("{k}", "5.0"), folder: "k-float" }));
+  assert.equal(engine.config.models["knn-lexical:default"].k, 5);
+  ["5.5", "0", "true", "-2.0"].forEach((value, i) => {
+    assert.throws(
+      () => new Engine(makeConfig(root, { text: template.replace("{k}", value), folder: `k-bad${i}` })),
+      (exc) => exc instanceof VetaError && exc.message.error.includes("positive integer"),
+      value
+    );
+  });
+});

@@ -80,3 +80,28 @@ def test_match_pattern_subset_refused(make_config):
         assert "subset" in excinfo.value.message["error"]
     ok = template.replace("{pattern}", json.dumps("^flurb-[0-9]+$"))
     Engine(make_config(ok, folder="pat-ok"))
+
+
+def test_k_integral_float(make_config):
+    template = """\
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."knn-lexical:default"]
+kind = "knn-lexical"
+k = {k}
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["knn-lexical:default"]
+"""
+    engine = Engine(make_config(template.replace("{k}", "5.0"), folder="k-float"))
+    k = engine.config.models["knn-lexical:default"]["k"]
+    assert k == 5 and isinstance(k, int)
+    for i, value in enumerate(["5.5", "0", "true", "-2.0"]):
+        with pytest.raises(VetaError) as excinfo:
+            Engine(make_config(template.replace("{k}", value), folder=f"k-bad{i}"))
+        assert "positive integer" in excinfo.value.message["error"]

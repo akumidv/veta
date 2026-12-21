@@ -59,6 +59,8 @@ inside the package. The package is not published, so this is deferred until publ
   `ask_id`. At the CLI a refusal exits 2 (if at least one line was refused); the library raises `VetaError`
   whose `.message` is the same dict.
 - An ask without `ask_id` gets `"a-" + 12 random lowercase hex digits`.
+- An integer literal beyond ±2^53 is refused at the JSON boundary in both implementations, wherever it sits
+  (`veta.error`, exit 2 at the CLI); it never rounds silently into a double.
 - The CLI reads one JSON object per stdin line and writes one response line per request; blank lines are
   skipped. `veta outcome` writes nothing to stdout on success.
 - `answered_by` is `{"decider", "model", "params"}`: `decider` is the kind (`rule`, `knn-lexical`, …), `model`
@@ -83,6 +85,8 @@ inside the package. The package is not published, so this is deferred until publ
 - `champion` defaults to `"rule"` and must be `"rule"` or one of the point's `deciders`. A decider id the
   registry lacks, a model kind the registry cannot run, or a decider that cannot answer the point's type is
   refused at load. A model of an unsupported kind that no point names is accepted.
+- The lexical kNN's `k` must be a positive integer: a number with an integral value (`5.0`) is accepted and
+  coerced to int; a non-integral number (`5.5`), zero, a negative or a boolean is refused at load.
 - Rules are data: `constant`, `threshold`, `match`, `table` (`order` is refused at load as not yet supported).
   `threshold` reads `feature` (synonym `fact`), looks the name up in `case.features` then in `case.facts`
   (a string parsed as a float); a missing or non-numeric value takes `else`. Exactly one comparator of
