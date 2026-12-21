@@ -1,0 +1,354 @@
+{
+  "description": "Schema-subset instances with validity judged by jsonschema Draft 2020-12; each implementation's own validator must agree.",
+  "cases": [
+    {
+      "schema": "ask",
+      "instance": {
+        "schema": "veta.ask",
+        "point": "report.is_defect",
+        "case": {}
+      },
+      "valid": true
+    },
+    {
+      "schema": "ask",
+      "instance": {
+        "schema": "veta.ask",
+        "point": "report.is_defect",
+        "case": {
+          "text": "t",
+          "features": {
+            "n": 1
+          },
+          "facts": {
+            "f": "s"
+          }
+        },
+        "budget": {
+          "calls": 2
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "ask",
+      "instance": {
+        "schema": "veta.ask",
+        "point": "p"
+      },
+      "valid": false
+    },
+    {
+      "schema": "ask",
+      "instance": {
+        "schema": "veta.other",
+        "point": "p",
+        "case": {}
+      },
+      "valid": false
+    },
+    {
+      "schema": "ask",
+      "instance": {
+        "schema": "veta.ask",
+        "point": "report.is_defect",
+        "case": {
+          "features": []
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "ask",
+      "instance": {
+        "schema": "veta.ask",
+        "point": "report.is_defect",
+        "case": {},
+        "want": {
+          "explain": "yes"
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "answer",
+      "instance": {
+        "schema": "veta.answer",
+        "ask_id": "a-1",
+        "point": "p",
+        "answer": "yes",
+        "answered_by": {
+          "decider": "rule",
+          "model": "rule",
+          "params": "default"
+        },
+        "rule_answer": "no",
+        "deciders": [
+          {
+            "decider": "rule",
+            "answer": "no",
+            "status": "ok",
+            "cost": {
+              "ms": 0
+            }
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "schema": "answer",
+      "instance": {
+        "schema": "veta.answer",
+        "ask_id": "a-1",
+        "point": "p",
+        "answer": true,
+        "confidence": 1.5,
+        "answered_by": {
+          "decider": "rule",
+          "model": "rule",
+          "params": "default"
+        },
+        "rule_answer": false,
+        "deciders": []
+      },
+      "valid": false
+    },
+    {
+      "schema": "answer",
+      "instance": {
+        "schema": "veta.answer",
+        "ask_id": "a-1",
+        "point": "p",
+        "answer": 2,
+        "interval": [
+          1,
+          3
+        ],
+        "answered_by": {
+          "decider": "rule",
+          "model": "rule"
+        },
+        "rule_answer": 2,
+        "deciders": [
+          {
+            "decider": "rule",
+            "status": "wrong"
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "schema": "outcome",
+      "instance": {
+        "schema": "veta.outcome",
+        "ask_id": "a-1",
+        "label": "yes",
+        "source": "gate"
+      },
+      "valid": true
+    },
+    {
+      "schema": "outcome",
+      "instance": {
+        "schema": "veta.outcome",
+        "ask_id": "a-1",
+        "value": 2.5,
+        "source": "verifier"
+      },
+      "valid": true
+    },
+    {
+      "schema": "outcome",
+      "instance": {
+        "schema": "veta.outcome",
+        "ask_id": "a-1",
+        "source": "owner"
+      },
+      "valid": false
+    },
+    {
+      "schema": "outcome",
+      "instance": {
+        "schema": "veta.outcome",
+        "ask_id": "a-1",
+        "label": true,
+        "source": "boss"
+      },
+      "valid": false
+    },
+    {
+      "schema": "outcome",
+      "instance": {
+        "schema": "veta.outcome",
+        "label": "yes",
+        "source": "gate"
+      },
+      "valid": false
+    },
+    {
+      "schema": "error",
+      "instance": {
+        "schema": "veta.error",
+        "error": "unknown kind: veta.question"
+      },
+      "valid": true
+    },
+    {
+      "schema": "error",
+      "instance": {
+        "schema": "veta.error",
+        "error": "x",
+        "ask_id": "a-1"
+      },
+      "valid": true
+    },
+    {
+      "schema": "error",
+      "instance": {
+        "schema": "veta.error"
+      },
+      "valid": false
+    },
+    {
+      "schema": "error",
+      "instance": {
+        "schema": "veta.answer",
+        "error": "x"
+      },
+      "valid": false
+    },
+    {
+      "schema": "config",
+      "instance": {
+        "schema": "veta.config",
+        "stores": {
+          "local": "r"
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "config",
+      "instance": {
+        "schema": "veta.config",
+        "stores": {}
+      },
+      "valid": false
+    },
+    {
+      "schema": "config",
+      "instance": {
+        "schema": "veta.config"
+      },
+      "valid": false
+    },
+    {
+      "schema": "config",
+      "instance": {
+        "schema": "veta.config",
+        "stores": {
+          "local": 3
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "point",
+      "instance": {
+        "answer": {
+          "type": "choice",
+          "values": [
+            "yes",
+            "no"
+          ]
+        },
+        "rule": {
+          "kind": "constant",
+          "value": "yes"
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "point",
+      "instance": {
+        "answer": {
+          "type": "binary"
+        },
+        "rule": {
+          "kind": "constant",
+          "value": true
+        }
+      },
+      "valid": true
+    },
+    {
+      "schema": "point",
+      "instance": {
+        "answer": {
+          "type": "wrong"
+        },
+        "rule": {
+          "kind": "constant",
+          "value": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "point",
+      "instance": {
+        "answer": {
+          "type": "number"
+        }
+      },
+      "valid": false
+    },
+    {
+      "schema": "journal",
+      "instance": {
+        "schema": "veta.journal",
+        "ask_id": "a-1",
+        "point": "p",
+        "time": "2026-01-01T00:00:00Z",
+        "state_hash": "sha256:0123456789abcdef",
+        "case_hash": "sha256:0123456789abcdef",
+        "answer": "yes",
+        "answered_by": {
+          "decider": "rule",
+          "model": "rule",
+          "params": "default"
+        },
+        "champion": "rule",
+        "deciders": [
+          {
+            "decider": "rule",
+            "answer": "yes",
+            "status": "ok",
+            "cost": {
+              "ms": 0
+            }
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "schema": "journal",
+      "instance": {
+        "schema": "veta.journal",
+        "ask_id": "a-1",
+        "point": "p",
+        "time": "2026-01-01T00:00:00Z",
+        "state_hash": "sha256:0123456789abcdef",
+        "case_hash": "sha256:0123456789abcdef",
+        "answer": "yes",
+        "champion": "rule",
+        "deciders": []
+      },
+      "valid": false
+    }
+  ]
+}
