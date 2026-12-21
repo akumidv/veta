@@ -7,11 +7,29 @@ name = "veta"
 version = "0.1.0"
 description = "A decision module: it answers, journals what was asked, and learns in a reviewed cycle"
 readme = "README.md"
-requires-python = ">=3.11"
+# The code floor stays 3.11: the core needs only the standard library, tomllib included, and uses no
+# syntax or API newer than it (R3.2). The manifest floor is 3.12 because the akmon dev layer decides it:
+# akmon needs >=3.12, and uv refuses a dev pin whose floor sits above the project's (as in alatyr, azvedi).
+requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
+# The core is stdlib-only by contract (README); dev tooling never reaches a consumer.
+dependencies = []
 
-[project.optional-dependencies]
-dev = ["pytest", "jsonschema"]
+[dependency-groups]
+dev = [
+    # akmon dev layer, mount mode "package" (_aitna/.akmon.toml). The declaration is the mount, pinned to
+    # the public repository so the manifest resolves anywhere: elsewhere, drop the [tool.uv.sources]
+    # override below and this tag is the mount.
+    "akmon @ git+https://github.com/akumidv/ai_akmon@v0.4.0",
+    "pytest>=8.3",
+    "jsonschema>=4",
+]
+
+[tool.uv.sources]
+# Local link for the actual version: the dev layer runs from the owner's live checkout of that same
+# repository (workspace/akmon, main) rather than the release tag behind it. An editable install, so
+# `uv run akmon` and the generated hooks read the working tree as it moves.
+akmon = { path = "../../akmon", editable = true }
 
 [project.scripts]
 veta = "veta.cli:main"
