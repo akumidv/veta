@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "veta"
+version = "0.1.0"
+description = "A decision module: it answers, journals what was asked, and learns in a reviewed cycle"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+
+[project.optional-dependencies]
+dev = ["pytest", "jsonschema"]
+
+[project.scripts]
+veta = "veta.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

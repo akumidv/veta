@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veta/schemas/outcome.schema.json",
+  "title": "veta.outcome",
+  "type": "object",
+  "properties": {
+    "schema": { "const": "veta.outcome" },
+    "ask_id": { "type": "string" },
+    "label": { "$ref": "#/$defs/label" },
+    "value": { "type": "number" },
+    "source": { "enum": ["owner", "gate", "verifier", "delegate"] },
+    "labeller": { "type": "string" }
+  },
+  "required": ["schema", "ask_id", "source"],
+  "anyOf": [{ "required": ["label"] }, { "required": ["value"] }],
+  "$defs": {
+    "label": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "boolean" },
+        { "type": "number" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    }
+  }
+}
