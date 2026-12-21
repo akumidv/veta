@@ -1,0 +1,38 @@
+# R4.1, R4.3 — the lexical kNN champion answers from labelled cases; the rule is listed first.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."knn-lexical:default"]
+kind = "knn-lexical"
+
+[point."report.is_defect"]
+question = "Is this report a real defect?"
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["knn-lexical:default"]
+champion = "knn-lexical:default"
+'''
+
+[files]
+"r/cases/report.is_defect.jsonl" = '''
+{"case_hash":"sha256:0000000000000000","text":"the loop reads the file twice when the cache is cold","label":"yes","source":"gate"}
+{"case_hash":"sha256:0000000000000001","text":"the loop reads the file twice when the cache is warm","label":"yes","source":"gate"}
+{"case_hash":"sha256:0000000000000002","text":"the loop reads the file twice on a cold start","label":"yes","source":"gate"}
+{"case_hash":"sha256:0000000000000003","text":"a loop that reads the file twice with a cold cache","label":"yes","source":"gate"}
+{"case_hash":"sha256:0000000000000004","text":"the pricing model reads the market","label":"no","source":"gate"}
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-knn","point":"report.is_defect","case":{"text":"the loop reads the file twice when the cache is cold"},"want":{"explain":true}}']
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-knn", answer = "yes", confidence = 0.8, rule_answer = "no", answered_by = {decider = "knn-lexical", model = "knn-lexical:default", params = "default"}, explain = "4 of 5 nearest labelled cases say yes (k=5)", deciders = [{decider = "rule", answer = "no", status = "ok"}, {decider = "knn-lexical", model = "knn-lexical:default", answer = "yes", confidence = 0.8, status = "ok"}]},
+]
+expect_journal = [
+  {ask_id = "a-knn", answer = "yes", confidence = 0.8, champion = "knn-lexical:default", answered_by = {decider = "knn-lexical"}},
+]

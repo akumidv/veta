@@ -1,0 +1,27 @@
+# R1 — an integer literal beyond 2^53 in a case is refused (veta.error, exit 2);
+# the next, ordinary ask still answers and journals. Python refuses when the case
+# is hashed; node refuses at the JSON boundary — the observable result is the same.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-big","point":"p.choice","case":{"features":{"severity":9007199254740993}}}',
+  '{"schema":"veta.ask","ask_id":"a-ok","point":"p.choice","case":{"features":{"severity":4}}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.error"},
+  {schema = "veta.answer", ask_id = "a-ok", answer = "yes"},
+]
+expect_journal = [{ask_id = "a-ok", answer = "yes"}]

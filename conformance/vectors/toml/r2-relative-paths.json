@@ -1,0 +1,24 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[point.\"p.choice\"]\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"constant\", value = \"yes\"}\n",
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-rel\",\"point\":\"p.choice\",\"case\":{}}"
+      ],
+      "exit": 0,
+      "expect": [
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-rel"
+        }
+      ],
+      "expect_journal": [
+        {
+          "ask_id": "a-rel",
+          "point": "p.choice"
+        }
+      ]
+    }
+  ]
+}

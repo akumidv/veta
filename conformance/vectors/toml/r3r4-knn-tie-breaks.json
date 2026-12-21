@@ -1,0 +1,67 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[models.\"knn-lexical:one\"]\nkind = \"knn-lexical\"\nk = 1\n\n[models.\"knn-lexical:two\"]\nkind = \"knn-lexical\"\nk = 2\n\n[models.\"knn-lexical:four\"]\nkind = \"knn-lexical\"\nk = 4\n\n[point.\"tie.break\"]\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"constant\", value = \"no\"}\ndeciders = [\"knn-lexical:one\", \"knn-lexical:two\", \"knn-lexical:four\"]\nchampion = \"knn-lexical:four\"\n",
+  "files": {
+    "r/cases/tie.break.jsonl": "{\"case_hash\":\"sha256:0000000000000000\",\"text\":\"alpha beta\",\"label\":\"yes\",\"source\":\"gate\"}\n{\"case_hash\":\"sha256:ffffffffffffffff\",\"text\":\"beta alpha\",\"label\":\"no\",\"source\":\"gate\"}\n{\"case_hash\":\"sha256:1111111111111111\",\"text\":\"alpha\",\"label\":\"yes\",\"source\":\"gate\"}\n{\"case_hash\":\"sha256:2222222222222222\",\"text\":\"beta gamma\",\"label\":\"no\",\"source\":\"gate\"}\n"
+  },
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-tie\",\"point\":\"tie.break\",\"case\":{\"text\":\"alpha beta\"}}"
+      ],
+      "exit": 0,
+      "expect": [
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-tie",
+          "answer": "yes",
+          "confidence": 0.5,
+          "answered_by": {
+            "decider": "knn-lexical",
+            "model": "knn-lexical:four",
+            "params": "default"
+          },
+          "rule_answer": "no",
+          "deciders": [
+            {
+              "decider": "rule",
+              "answer": "no",
+              "status": "ok"
+            },
+            {
+              "decider": "knn-lexical",
+              "model": "knn-lexical:one",
+              "answer": "yes",
+              "confidence": 1.0,
+              "status": "ok"
+            },
+            {
+              "decider": "knn-lexical",
+              "model": "knn-lexical:two",
+              "answer": "no",
+              "confidence": 0.5,
+              "status": "ok"
+            },
+            {
+              "decider": "knn-lexical",
+              "model": "knn-lexical:four",
+              "answer": "yes",
+              "confidence": 0.5,
+              "status": "ok"
+            }
+          ]
+        }
+      ],
+      "expect_journal": [
+        {
+          "ask_id": "a-tie",
+          "answer": "yes",
+          "champion": "knn-lexical:four",
+          "answered_by": {
+            "model": "knn-lexical:four"
+          }
+        }
+      ]
+    }
+  ]
+}

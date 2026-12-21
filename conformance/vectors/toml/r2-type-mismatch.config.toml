@@ -1,0 +1,12 @@
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."knn-lexical:default"]
+kind = "knn-lexical"
+
+[point."p.number"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 3.5}
+deciders = ["knn-lexical:default"]

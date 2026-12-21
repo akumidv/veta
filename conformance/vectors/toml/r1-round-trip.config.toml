@@ -1,0 +1,9 @@
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."report.is_defect"]
+question = "Is this report a real defect?"
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}

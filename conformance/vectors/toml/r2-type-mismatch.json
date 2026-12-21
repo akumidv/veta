@@ -1,0 +1,17 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[models.\"knn-lexical:default\"]\nkind = \"knn-lexical\"\n\n[point.\"p.number\"]\nanswer = {type = \"number\"}\nrule = {kind = \"constant\", value = 3.5}\ndeciders = [\"knn-lexical:default\"]\n",
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"point\":\"p.number\",\"case\":{}}"
+      ],
+      "exit": 2,
+      "expect": [
+        {
+          "schema": "veta.error"
+        }
+      ]
+    }
+  ]
+}

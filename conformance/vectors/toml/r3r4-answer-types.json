@@ -1,0 +1,47 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[point.\"p.choice\"]\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"constant\", value = \"yes\"}\n\n[point.\"p.binary\"]\nanswer = {type = \"binary\"}\nrule = {kind = \"constant\", value = true}\n\n[point.\"p.number\"]\nanswer = {type = \"number\"}\nrule = {kind = \"constant\", value = 3.5}\n\n[point.\"p.probability\"]\nanswer = {type = \"probability\"}\nrule = {kind = \"constant\", value = 0.7}\n\n[point.\"p.ranking\"]\nanswer = {type = \"ranking\", items = [\"a\", \"b\", \"c\"]}\nrule = {kind = \"constant\", value = [\"b\", \"c\", \"a\"]}\n",
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"point\":\"p.choice\",\"case\":{}}",
+        "{\"schema\":\"veta.ask\",\"point\":\"p.binary\",\"case\":{}}",
+        "{\"schema\":\"veta.ask\",\"point\":\"p.number\",\"case\":{}}",
+        "{\"schema\":\"veta.ask\",\"point\":\"p.probability\",\"case\":{}}",
+        "{\"schema\":\"veta.ask\",\"point\":\"p.ranking\",\"case\":{}}"
+      ],
+      "exit": 0,
+      "expect": [
+        {
+          "schema": "veta.answer",
+          "point": "p.choice",
+          "answer": "yes"
+        },
+        {
+          "schema": "veta.answer",
+          "point": "p.binary",
+          "answer": true
+        },
+        {
+          "schema": "veta.answer",
+          "point": "p.number",
+          "answer": 3.5
+        },
+        {
+          "schema": "veta.answer",
+          "point": "p.probability",
+          "answer": 0.7
+        },
+        {
+          "schema": "veta.answer",
+          "point": "p.ranking",
+          "answer": [
+            "b",
+            "c",
+            "a"
+          ]
+        }
+      ]
+    }
+  ]
+}

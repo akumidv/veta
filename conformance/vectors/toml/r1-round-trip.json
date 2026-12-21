@@ -1,0 +1,45 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[point.\"report.is_defect\"]\nquestion = \"Is this report a real defect?\"\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"threshold\", fact = \"severity\", at_least = 3, then = \"yes\", else = \"no\"}\n",
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-r1\",\"point\":\"report.is_defect\",\"case\":{\"features\":{\"severity\":3}}}"
+      ],
+      "exit": 0,
+      "expect": [
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-r1",
+          "point": "report.is_defect",
+          "answer": "yes",
+          "rule_answer": "yes",
+          "answered_by": {
+            "decider": "rule",
+            "model": "rule",
+            "params": "default"
+          },
+          "deciders": [
+            {
+              "decider": "rule",
+              "answer": "yes",
+              "status": "ok"
+            }
+          ]
+        }
+      ],
+      "expect_journal": [
+        {
+          "schema": "veta.journal",
+          "ask_id": "a-r1",
+          "point": "report.is_defect",
+          "answer": "yes",
+          "champion": "rule",
+          "answered_by": {
+            "decider": "rule"
+          }
+        }
+      ]
+    }
+  ]
+}

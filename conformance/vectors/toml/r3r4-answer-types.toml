@@ -1,0 +1,46 @@
+# R4.6 — every answer type is answered and validates against its type.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+
+[point."p.binary"]
+answer = {type = "binary"}
+rule = {kind = "constant", value = true}
+
+[point."p.number"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 3.5}
+
+[point."p.probability"]
+answer = {type = "probability"}
+rule = {kind = "constant", value = 0.7}
+
+[point."p.ranking"]
+answer = {type = "ranking", items = ["a", "b", "c"]}
+rule = {kind = "constant", value = ["b", "c", "a"]}
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","point":"p.choice","case":{}}',
+  '{"schema":"veta.ask","point":"p.binary","case":{}}',
+  '{"schema":"veta.ask","point":"p.number","case":{}}',
+  '{"schema":"veta.ask","point":"p.probability","case":{}}',
+  '{"schema":"veta.ask","point":"p.ranking","case":{}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", point = "p.choice", answer = "yes"},
+  {schema = "veta.answer", point = "p.binary", answer = true},
+  {schema = "veta.answer", point = "p.number", answer = 3.5},
+  {schema = "veta.answer", point = "p.probability", answer = 0.7},
+  {schema = "veta.answer", point = "p.ranking", answer = ["b", "c", "a"]},
+]

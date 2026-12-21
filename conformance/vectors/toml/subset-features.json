@@ -1,0 +1,76 @@
+{
+  "title": "basic \" \\ \n \t \r \b \f é 😀 end",
+  "literal": "C:\\path\\no-escape",
+  "multi-basic": "line1\nline2 continued",
+  "multi-literal": "first\nsecond",
+  "empty-multi": "",
+  "quote-end": "ends with a quote\"",
+  "int": 1000,
+  "neg": -42,
+  "plus": 7,
+  "float1": 3.14,
+  "float2": 1000.0,
+  "float3": -0.025,
+  "float4": 1e-05,
+  "bool1": true,
+  "bool2": false,
+  "array": [
+    1,
+    2,
+    3
+  ],
+  "nested-array": [
+    [
+      1,
+      2
+    ],
+    [
+      "a",
+      "b"
+    ]
+  ],
+  "multiline-array": [
+    "x",
+    "y"
+  ],
+  "inline": {
+    "a": 1,
+    "b": "two",
+    "c": {
+      "d": true
+    }
+  },
+  "dotted": {
+    "a": {
+      "b": 7
+    }
+  },
+  "quoted key": 1,
+  "literal key": 2,
+  "quoted.dotted": {
+    "x": 3
+  },
+  "server": {
+    "host": "localhost",
+    "ports": [
+      80,
+      443
+    ],
+    "alpha.beta": {
+      "x": 1
+    }
+  },
+  "products": [
+    {
+      "name": "p1"
+    },
+    {
+      "name": "p2"
+    }
+  ],
+  "points": {
+    "files": [
+      "points.toml"
+    ]
+  }
+}
