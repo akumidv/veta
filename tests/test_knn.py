@@ -2,6 +2,7 @@
 
 from conftest import ask
 from test_engine import CASES, KNN_CONFIG
+from veta.knn import load_cases
 
 
 def test_lexical_knn(make_config, cli):
@@ -47,3 +48,10 @@ def test_lexical_knn(make_config, cli):
     assert code == 0
     assert out[0]["confidence"] == 1.0
     assert out[0]["explain"] == "2 of 2 nearest labelled cases say yes (k=2)"
+
+
+def test_case_cache_torn_tail(tmp_path):
+    path = tmp_path / "cases" / "p.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(CASES + '{"case_hash": "sha256:0', encoding="utf-8")
+    assert len(load_cases(tmp_path, "p")) == 5

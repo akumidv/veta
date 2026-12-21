@@ -5,6 +5,8 @@ import math
 import re
 from pathlib import Path
 
+from .journal import read_lines
+
 _TOKEN = re.compile(r"\w+")
 _K1 = 1.2
 _B = 0.75
@@ -15,14 +17,7 @@ def tokens(text):
 
 
 def load_cases(local, point):
-    path = Path(local) / "cases" / f"{point}.jsonl"
-    if not path.exists():
-        return []
-    cases = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            cases.append(json.loads(line))
-    return cases
+    return read_lines(Path(local) / "cases" / f"{point}.jsonl")
 
 
 def _bm25_scores(query, docs):

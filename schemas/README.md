@@ -104,6 +104,8 @@ inside the package. The package is not published, so this is deferred until publ
 - `<local>/outcomes.jsonl`: the accepted `veta.outcome` object plus `"time"` (same format). An outcome for an
   unknown `ask_id` is accepted (late outcomes).
 - Both files are append-only, one line flushed at a time. On read, a torn last line is ignored; a broken line
-  that is not the last is an error.
+  that is not the last is an error. Before appending, a torn tail (the file not ending in `\n`) is truncated
+  away, so a crash fragment never swallows the next line. Lines are delimited by `\n` only — a JCS string may
+  contain a literal U+2028/U+2029.
 - `<local>/cases/<point>.jsonl`: the labelled case cache the lexical kNN reads (harvest will write it; today
-  tests and scenarios do). Each line: `{"case_hash", "text", "label", "source"}`.
+  tests and scenarios do), with the same torn-tail tolerance. Each line: `{"case_hash", "text", "label", "source"}`.

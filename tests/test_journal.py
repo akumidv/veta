@@ -79,3 +79,23 @@ def test_torn_tail(tmp_path):
     path.write_text(json.dumps(good) + "\n" + '{"broken' + "\n" + json.dumps(good) + "\n", encoding="utf-8")
     with pytest.raises(VetaError):
         read_lines(path)
+
+
+def test_append_after_torn_tail(make_config, cli):
+    config = make_config()
+    code, _ = cli(config, "ask", [ask(ask_id="a-1", case={"features": {"severity": 1}})])
+    assert code == 0
+    journal = config.parent / "r" / "journal.jsonl"
+    with open(journal, "a", encoding="utf-8") as handle:
+        handle.write('{"schema": "veta.jou')
+    code, _ = cli(
+        config,
+        "ask",
+        [
+            ask(ask_id="a-2", case={"features": {"severity": 2}}),
+            ask(ask_id="a-3", case={"features": {"severity": 4}}),
+        ],
+    )
+    assert code == 0
+    lines = read_lines(journal)
+    assert [line["ask_id"] for line in lines] == ["a-1", "a-2", "a-3"]
