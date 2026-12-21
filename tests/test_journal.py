@@ -7,6 +7,7 @@ import jsonschema
 import pytest
 
 from conftest import REPO, ask
+from test_engine import CASES, KNN_CONFIG
 from veta import VetaError
 from veta.journal import read_lines
 
@@ -99,3 +100,26 @@ def test_append_after_torn_tail(make_config, cli):
     assert code == 0
     lines = read_lines(journal)
     assert [line["ask_id"] for line in lines] == ["a-1", "a-2", "a-3"]
+
+
+def test_state_hash_ignores_other_models(make_config, cli):
+    files = {"r/cases/report.is_defect.jsonl": CASES}
+    message = ask(case={"text": "the loop reads the file twice"})
+    base = make_config(KNN_CONFIG, files=files, folder="base")
+    extra_model = KNN_CONFIG + '\n[models."knn-lexical:other"]\nkind = "knn-lexical"\nk = 3\n'
+    extra = make_config(extra_model, files=files, folder="extra")
+    for config in (base, extra):
+        code, _ = cli(config, "ask", [message])
+        assert code == 0
+    hashes = [
+        read_lines(config.parent / "r" / "journal.jsonl")[0]["state_hash"]
+        for config in (base, extra)
+    ]
+    assert hashes[0] == hashes[1]
+
+    # The point's own model config does change the hash.
+    own = KNN_CONFIG.replace('kind = "knn-lexical"', 'kind = "knn-lexical"\nk = 2')
+    changed = make_config(own, files=files, folder="changed")
+    code, _ = cli(changed, "ask", [message])
+    assert code == 0
+    assert read_lines(changed.parent / "r" / "journal.jsonl")[0]["state_hash"] != hashes[0]

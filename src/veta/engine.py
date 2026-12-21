@@ -24,8 +24,10 @@ class Engine:
         if point_id not in self._state_hashes:
             point = self.config.points[point_id]
             models = {
-                model_id: {k: v for k, v in model.items() if not k.endswith("_env")}
-                for model_id, model in self.config.models.items()
+                model_id: {
+                    k: v for k, v in self.config.models[model_id].items() if not k.endswith("_env")
+                }
+                for model_id in point.get("deciders", [])
             }
             params = {model_id: "default" for model_id in point.get("deciders", [])}
             self._state_hashes[point_id] = content_hash({"point": point, "models": models, "params": params})

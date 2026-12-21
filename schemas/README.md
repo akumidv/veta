@@ -98,9 +98,9 @@ inside the package. The package is not published, so this is deferred until publ
   No case text, features or facts ever appear in a journal line.
 - `state_hash` hashes the canonical JSON of
   `{"point": <the point definition as loaded>, "models": {id: model config without *_env keys}, "params": {id: version}}`
-  where `models` covers every model in the configuration (keys ending in `_env` removed) and `params` maps each
-  of the point's decider ids to its parameters version (`"default"` in this slice). `case_hash` hashes the
-  canonical JSON of the ask's `case` as received.
+  where `models` covers **only the point's own `deciders`** (keys ending in `_env` removed) and `params` maps
+  each of those ids to its parameters version (`"default"` in this slice). A model the point does not name
+  never affects its hash. `case_hash` hashes the canonical JSON of the ask's `case` as received.
 - `<local>/outcomes.jsonl`: the accepted `veta.outcome` object plus `"time"` (same format). An outcome for an
   unknown `ask_id` is accepted (late outcomes).
 - Both files are append-only, one line flushed at a time. On read, a torn last line is ignored; a broken line
