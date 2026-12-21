@@ -1,5 +1,7 @@
 """R2 — one configuration file; nothing read of the module's own accord."""
 
+import json
+
 import pytest
 
 from conftest import CHOICE_CONFIG, ask
@@ -63,3 +65,18 @@ deciders = ["knn-lexical:default"]
     with pytest.raises(VetaError) as excinfo:
         Engine(make_config(order_rule, folder="order"))
     assert "not yet supported" in excinfo.value.message["error"]
+
+
+def test_match_pattern_subset_refused(make_config):
+    template = CHOICE_CONFIG.replace(
+        'rule = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}',
+        'rule = {kind = "match", fact = "channel", pattern = {pattern}, then = "yes", else = "no"}',
+    )
+    outside = ["(?P<x>y)", "(?<x>y)", "(?<=x)y", "(?<!x)y", "\\p{L}", "(?i)x", "(?im:x)"]
+    for i, pattern in enumerate(outside):
+        text = template.replace("{pattern}", json.dumps(pattern))
+        with pytest.raises(VetaError) as excinfo:
+            Engine(make_config(text, folder=f"pat{i}"))
+        assert "subset" in excinfo.value.message["error"]
+    ok = template.replace("{pattern}", json.dumps("^flurb-[0-9]+$"))
+    Engine(make_config(ok, folder="pat-ok"))

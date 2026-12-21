@@ -89,6 +89,10 @@ inside the package. The package is not published, so this is deferred until publ
   `at_least` (≥), `above` (>), `at_most` (≤), `below` (<). `match` reads `case.facts` with exactly one of
   `equals`, `in`, `pattern` (a regex, searched, not anchored). `table` maps `case.facts[fact]` through `map`,
   falling back to `default`. Rule values are type-checked against the point's answer type at load.
+- A `match` rule's `pattern` uses only the **shared regex subset**: character classes, `^ $`, alternation `|`,
+  groups `( )` and `(?: )`, quantifiers `* + ? {m,n}`, `\d \w \s` and their negations. Both implementations
+  refuse at load a pattern containing `(?P<`, `(?<` (named groups and lookbehind), `\p`, or inline flags
+  (`(?i)`, `(?im:…)`), and a pattern their regex engine cannot compile.
 
 ### Journal, outcomes, case cache
 

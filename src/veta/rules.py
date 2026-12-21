@@ -10,6 +10,15 @@ _COMPARATORS = {
     "below": lambda v, t: v < t,
 }
 
+# Constructs Python re and JS RegExp (u flag) do not share; refused at load in both.
+_PATTERN_OUTSIDE_SUBSET = re.compile(r"\(\?P<|\(\?<|\\p|\(\?[aiLmsux]+[:)]")
+
+
+def check_pattern(pattern):
+    if _PATTERN_OUTSIDE_SUBSET.search(pattern):
+        raise ValueError(f"pattern uses constructs outside the shared regex subset: {pattern!r}")
+    re.compile(pattern)
+
 
 def value_fits_type(value, answer_type):
     kind = answer_type["type"]
@@ -59,7 +68,7 @@ def check_rule(rule, answer_type):
         if len(present) != 1:
             raise ValueError("match rule needs exactly one of equals, in, pattern")
         if "pattern" in rule:
-            re.compile(rule["pattern"])
+            check_pattern(rule["pattern"])
         if "then" not in rule or "else" not in rule:
             raise ValueError("match rule needs 'then' and 'else'")
     elif kind == "table":
