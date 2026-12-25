@@ -1,0 +1,45 @@
+# R5.1 — reported tokens are charged; once the session's tokens reach the limit the next remote call is skipped.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[budget]
+tokens = 10
+
+[models."h:1"]
+kind = "external"
+adapter = "http"
+url = "http://127.0.0.1:{port}/ask"
+timeout_s = 5
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["h:1"]
+sampling = {remote = 1}
+'''
+
+[server]
+
+[[server.response]]
+status = 200
+body = '{"schema":"veta.answer","answer":"yes","cost":{"tokens":10}}'
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.t","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "h:1", status = "ok", answer = "yes"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "h:1", status = "skipped", reason = "over budget"}]},
+]
+expect_journal = [
+  {ask_id = "a-1", deciders = [{decider = "rule"}, {model = "h:1", status = "ok", cost = {tokens = 10}}]},
+  {ask_id = "a-2"},
+]

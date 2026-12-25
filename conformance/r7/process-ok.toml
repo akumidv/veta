@@ -1,0 +1,60 @@
+# R7.1 — a process model answers: answer, confidence, interval, explain and tokens carry over.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."ext:c"]
+kind = "external"
+adapter = "process"
+command = ["./choice.sh"]
+timeout_s = 5
+
+[models."math:n"]
+kind = "math"
+adapter = "process"
+command = ["./number.sh"]
+timeout_s = 5
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:c"]
+champion = "ext:c"
+
+[point."p.n"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 1}
+deciders = ["math:n"]
+champion = "math:n"
+'''
+
+[files]
+"choice.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.answer","answer":"yes","confidence":0.8,"explain":"the process says yes","cost":{"tokens":7}}'
+'''
+"number.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.answer","answer":4.5,"interval":[3,6]}'
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"},"want":{"explain":true}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.n","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-1", answer = "yes", confidence = 0.8, explain = "the process says yes", answered_by = {decider = "external", model = "ext:c", params = "default"}, rule_answer = "no", deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "ext:c", status = "ok", answer = "yes", confidence = 0.8, cost = {tokens = 7}}]},
+  {schema = "veta.answer", ask_id = "a-2", answer = 4.5, interval = [3, 6], answered_by = {decider = "math", model = "math:n", params = "default"}, rule_answer = 1, deciders = [{decider = "rule", status = "ok", answer = 1}, {decider = "math", model = "math:n", status = "ok", answer = 4.5, interval = [3, 6]}]},
+]
+expect_journal = [
+  {ask_id = "a-1", answer = "yes", champion = "ext:c", answered_by = {decider = "external", model = "ext:c"}, deciders = [{decider = "rule"}, {decider = "external", status = "ok", cost = {tokens = 7}}]},
+  {ask_id = "a-2", answer = 4.5, interval = [3, 6]},
+]

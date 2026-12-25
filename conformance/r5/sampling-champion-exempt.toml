@@ -1,0 +1,37 @@
+# R4.1 — a remote champion is never sampled out, even at sampling.remote = 0.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."h:s"]
+kind = "external"
+adapter = "http"
+url = "http://127.0.0.1:{port}/ask"
+timeout_s = 5
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["h:s"]
+champion = "h:s"
+sampling = {remote = 0}
+'''
+
+[server]
+
+[[server.response]]
+status = 200
+body = '{"schema":"veta.answer","answer":"yes"}'
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", answer = "yes", answered_by = {decider = "external", model = "h:s"}},
+]

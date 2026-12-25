@@ -1,0 +1,41 @@
+# R5.1 — a remote champion obeys the budget: over it, the champion is skipped and the rule answers.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[budget]
+calls = 1
+
+[models."h:1"]
+kind = "external"
+adapter = "http"
+url = "http://127.0.0.1:{port}/ask"
+timeout_s = 5
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["h:1"]
+champion = "h:1"
+'''
+
+[server]
+
+[[server.response]]
+status = 200
+body = '{"schema":"veta.answer","answer":"yes"}'
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.t","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", answer = "yes", answered_by = {decider = "external", model = "h:1"}},
+  {schema = "veta.answer", answer = "no", answered_by = {decider = "rule", model = "rule", params = "default"}, deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "h:1", status = "skipped", reason = "over budget"}]},
+]

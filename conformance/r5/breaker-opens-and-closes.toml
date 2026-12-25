@@ -1,0 +1,78 @@
+# R5.2 — two failures open the breaker (kept in breaker.json across runs); after the pause one trial succeeds and closes it.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."ext:m"]
+kind = "external"
+adapter = "process"
+command = ["./flaky.sh"]
+breaker = {failures = 2, pause_s = 1}
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:m"]
+champion = "ext:m"
+'''
+
+[files]
+"flaky.sh" = '''
+#!/bin/sh
+input=$(cat)
+case "$input" in
+  *GOODCASE*) printf '%s\n' '{"schema":"veta.answer","answer":"yes"}' ;;
+  *) exit 1 ;;
+esac
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"bad"}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.t","case":{"text":"bad"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", answer = "no", deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "ext:m", status = "deferred", reason = "exit code 1"}]},
+  {schema = "veta.answer", answer = "no", deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "ext:m", status = "deferred", reason = "exit code 1"}]},
+]
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-3","point":"p.t","case":{"text":"bad"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", answer = "no", deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "ext:m", status = "skipped", reason = "circuit open"}]},
+]
+expect_journal = [
+  {ask_id = "a-1"},
+  {ask_id = "a-2"},
+  {ask_id = "a-3", deciders = [{decider = "rule"}, {status = "skipped", reason = "circuit open"}]},
+]
+
+[[step]]
+command = "ask"
+sleep_s = 1.2
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-4","point":"p.t","case":{"text":"GOODCASE"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", answer = "yes", answered_by = {decider = "external", model = "ext:m"}},
+]
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-5","point":"p.t","case":{"text":"bad"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", answer = "no", deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "ext:m", status = "deferred", reason = "exit code 1"}]},
+]

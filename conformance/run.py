@@ -7,22 +7,30 @@
 A dev tool, not part of the core; the scenario format is shared by both
 implementations and described in conformance/README.md. In twin mode every
 scenario runs under both commands and their stores must agree line by line
-after masking time, cost and generated ask_ids; steps tagged cli = "A" | "B"
+after masking time, cost, opened_at and generated ask_ids; steps tagged cli = "A" | "B"
 route to one command in one shared store instead.
 """
 
 import argparse
+import contextlib
+import errno
+import http.server
 import json
+import os
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import tomllib
 from pathlib import Path
 
 GENERATED_ASK_ID = re.compile(r"a-[0-9a-f]{12}")
-STORES = ("journal.jsonl", "outcomes.jsonl")
+STORES = ("journal.jsonl", "outcomes.jsonl", "breaker.json")
+MASKED_KEYS = ("time", "cost", "opened_at")
 
 
 def subset_match(expected, actual, path):
@@ -52,9 +60,9 @@ def subset_match(expected, actual, path):
 
 
 def mask(value):
-    """Hide what may differ between runs: time, cost, generated ask_ids."""
+    """Hide what may differ between runs: time, cost, opened_at, generated ask_ids."""
     if isinstance(value, dict):
-        return {k: ("<masked>" if k in ("time", "cost") else mask(v)) for k, v in value.items()}
+        return {k: ("<masked>" if k in MASKED_KEYS else mask(v)) for k, v in value.items()}
     if isinstance(value, list):
         return [mask(v) for v in value]
     if isinstance(value, str) and GENERATED_ASK_ID.fullmatch(value):
@@ -68,24 +76,92 @@ def read_store(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
 
 
-def run_scenario(path, cli_argv, route=None):
-    """Run one scenario; route maps a step number to its own command (twin mode)."""
+def make_handler(spec, hits):
+    """A request handler serving the scenario's [[server.response]] list in order."""
+    responses = spec.get("response") or [{"status": 200, "body": "{}"}]
+    expect_auth = spec.get("expect_auth")
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            with hits["lock"]:
+                index = min(hits["count"], len(responses) - 1)
+                hits["count"] += 1
+            reply = responses[index]
+            if expect_auth is not None and self.headers.get("Authorization") != expect_auth:
+                reply = {"status": 401, "body": "{}"}
+            time.sleep(reply.get("delay_s", 0))
+            body = reply.get("body", "{}").encode("utf-8")
+            try:
+                self.send_response(reply.get("status", 200))
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except OSError:
+                pass  # the client gave up (a timeout scenario)
+
+    return Handler
+
+
+@contextlib.contextmanager
+def fixture_server(spec, port=0):
+    """A stdlib HTTP server on 127.0.0.1 (a free port unless one is asked) for one run; yields the port."""
+    hits = {"count": 0, "lock": threading.Lock()}
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), make_handler(spec, hits))
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def run_scenario(path, cli_argv, route=None, port=0):
+    """Run one scenario under its own fixture server (if any); route as in run_steps."""
     data = tomllib.loads(path.read_text(encoding="utf-8"))
+    if "server" in data:
+        with fixture_server(data["server"], port) as port:
+            return run_steps(data, cli_argv, route, str(port))
+    return run_steps(data, cli_argv, route, None)
+
+
+def run_steps(data, cli_argv, route, port):
+    """Run one scenario; route maps a step number to its own command (twin mode)."""
     failures = []
+    config_text = data["config"]
+    if port is not None:
+        config_text = config_text.replace("{port}", port)
     with tempfile.TemporaryDirectory(prefix="veta-conf-") as tmp:
         root = Path(tmp)
         conf = root / "conf"
         conf.mkdir()
         config_path = conf / "config.toml"
-        config_path.write_text(data["config"], encoding="utf-8")
+        config_path.write_text(config_text, encoding="utf-8")
         for rel, content in data.get("files", {}).items():
+            if port is not None:
+                content = content.replace("{port}", port)
             file_path = conf / rel
             file_path.parent.mkdir(parents=True, exist_ok=True)
             file_path.write_text(content, encoding="utf-8")
+            if content.startswith("#!"):
+                file_path.chmod(0o755)
         elsewhere = root / "elsewhere"
         elsewhere.mkdir()
 
-        config_data = tomllib.loads(data["config"])
+        config_data = tomllib.loads(config_text)
         local = Path(config_data.get("stores", {}).get("local", ".")).expanduser()
         if not local.is_absolute():
             local = conf / local
@@ -93,12 +169,16 @@ def run_scenario(path, cli_argv, route=None):
         for n, step in enumerate(data.get("step", []), 1):
             argv = (route or {}).get(n, cli_argv)
             stdin = step.get("stdin", [])
+            if step.get("sleep_s"):
+                time.sleep(step["sleep_s"])
+            env = {**os.environ, **step.get("env", {})}
             proc = subprocess.run(
                 argv + [step["command"], "--config", str(config_path)],
                 input="".join(line + "\n" for line in stdin),
                 capture_output=True,
                 text=True,
                 cwd=elsewhere,
+                env=env,
             )
             expected_exit = step.get("exit", 0)
             if proc.returncode != expected_exit:
@@ -111,6 +191,16 @@ def run_scenario(path, cli_argv, route=None):
                 failures.append(f"step {n}: stdout is not JSON lines: {exc}")
                 continue
             failures.extend(subset_match(step.get("expect", []), out, f"step {n} stdout"))
+            for needle in step.get("forbid_text", []):
+                texts = {"stdout": proc.stdout}
+                for name in ("journal.jsonl", "breaker.json"):
+                    if (local / name).exists():
+                        texts[name] = (local / name).read_text(encoding="utf-8")
+                failures.extend(
+                    f"step {n}: forbidden text {needle!r} found in {where}"
+                    for where, text in texts.items()
+                    if needle in text
+                )
             if "expect_journal" in step:
                 journal_path = local / "journal.jsonl"
                 if not journal_path.exists():
@@ -150,8 +240,17 @@ def twin_check(scenario, argv_a, argv_b):
             if len(hashes) > 1:
                 failures.append(f"state_hash of '{point}' differs between the twins: {sorted(hashes)}")
         return failures
-    failures_a, snap_a = run_scenario(scenario, argv_a)
-    failures_b, snap_b = run_scenario(scenario, argv_b)
+    # Each run starts its own server, on the same port: the url is part of the state hash.
+    # A port taken between free_port() and the bind is a race, not a failure: pick another and retry.
+    for attempt in range(5):
+        port = free_port()
+        try:
+            failures_a, snap_a = run_scenario(scenario, argv_a, port=port)
+            failures_b, snap_b = run_scenario(scenario, argv_b, port=port)
+            break
+        except OSError as exc:
+            if attempt == 4 or exc.errno != errno.EADDRINUSE:
+                raise
     failures = [f"A: {f}" for f in failures_a] + [f"B: {f}" for f in failures_b]
     if not failures:
         for name in STORES:

@@ -1,0 +1,28 @@
+# R7.4 — a library model needs the API: at the CLI it is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."ext:lib"]
+kind = "external"
+adapter = "library"
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:lib"]
+champion = "ext:lib"
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.error"},
+]

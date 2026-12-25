@@ -8,16 +8,65 @@ from . import validate
 from .contract import VetaError, error
 from .rules import check_rule
 
-SUPPORTED_KINDS = {"knn-lexical"}
-KIND_ANSWER_TYPES = {"knn-lexical": {"choice", "binary"}}
+ANSWER_TYPES = ["choice", "binary", "number", "probability", "ranking"]
+# Which adapters each kind runs on; a `library` model may be of any kind.
+KIND_ADAPTERS = {
+    "knn-lexical": {"builtin"},
+    "external": {"process", "http"},
+    "math": {"process", "http"},
+    "neural": {"process", "http"},
+    "decision-model": {"http"},
+    "llm": {"launcher"},
+}
+DEFAULT_ADAPTERS = {"knn-lexical": "builtin", "decision-model": "http", "llm": "launcher"}
+KIND_ANSWER_TYPES = {
+    "knn-lexical": ["choice", "binary"],
+    "decision-model": ["choice", "binary", "probability"],
+}
+REMOTE_ADAPTERS = {"http", "launcher"}
+SECRET_KEYS = {"api_key", "token", "secret", "password"}
+DEFAULT_BREAKER = {"failures": 3, "pause_s": 60}
 
 
 class Config:
-    def __init__(self, path, local, points, models):
+    def __init__(self, path, local, points, models, launcher=None, budget=None):
         self.path = path
         self.local = local
         self.points = points
         self.models = models
+        self.launcher = launcher
+        self.budget = budget or {}
+
+
+def model_adapter(model):
+    return model.get("adapter", DEFAULT_ADAPTERS.get(model["kind"]))
+
+
+def model_answers(model):
+    if "answers" in model:
+        return list(model["answers"])
+    if model_adapter(model) == "library":
+        return list(ANSWER_TYPES)
+    return list(KIND_ANSWER_TYPES.get(model["kind"], ANSWER_TYPES))
+
+
+def model_is_remote(model):
+    if "remote" in model:
+        return model["remote"]
+    return model_adapter(model) in REMOTE_ADAPTERS
+
+
+def model_breaker(model):
+    """(failures, pause_s) with the defaults filled in."""
+    table = model.get("breaker", {})
+    return table.get("failures", DEFAULT_BREAKER["failures"]), table.get("pause_s", DEFAULT_BREAKER["pause_s"])
+
+
+def resolve_command(base, command):
+    """A command element starting with ./, ../ or ~/ is a path relative to the config folder."""
+    return [
+        str(_resolve(base, part)) if part.startswith(("./", "../", "~/")) else part for part in command
+    ]
 
 
 def _resolve(base, raw):
@@ -31,6 +80,95 @@ def _load_toml(path, what):
             return tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise VetaError(error(f"cannot load {what} {path}: {exc}")) from exc
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _refuse_secrets(model_id, table):
+    """R2.3: a secret is named by an environment variable, never held in the file."""
+    for key, value in table.items():
+        if key.lower() in SECRET_KEYS:
+            raise VetaError(
+                error(f"model '{model_id}': key '{key}' holds a secret; secrets are named by env var ({key}_env)")
+            )
+        children = value if isinstance(value, list) else [value]
+        for child in children:
+            if isinstance(child, dict):
+                _refuse_secrets(model_id, child)
+
+
+def _check_command(what, table):
+    command = table.get("command")
+    if not isinstance(command, list) or not command or not all(isinstance(p, str) for p in command):
+        raise VetaError(error(f"{what}: 'command' must be a non-empty array of strings"))
+    _check_timeout(what, table)
+
+
+def _check_timeout(what, table):
+    if "timeout_s" in table and (not _is_number(table["timeout_s"]) or table["timeout_s"] <= 0):
+        raise VetaError(error(f"{what}: timeout_s must be a positive number"))
+
+
+def _check_adapter_keys(model_id, model, adapter):
+    what = f"model '{model_id}'"
+    if adapter == "process":
+        _check_command(what, model)
+    elif adapter == "http":
+        url = model.get("url")
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            raise VetaError(error(f"{what}: 'url' must be an http:// or https:// string"))
+        _check_timeout(what, model)
+        env = model.get("api_key_env")
+        if "api_key_env" in model and (not isinstance(env, str) or not env):
+            raise VetaError(error(f"{what}: api_key_env must name an environment variable"))
+    elif adapter == "launcher" and not isinstance(model.get("target", ""), str):
+        raise VetaError(error(f"{what}: target must be a string"))
+
+
+def _check_model_options(model_id, model):
+    what = f"model '{model_id}'"
+    if "remote" in model and not isinstance(model["remote"], bool):
+        raise VetaError(error(f"{what}: remote must be true or false"))
+    answers = model.get("answers")
+    if "answers" in model and (
+        not isinstance(answers, list) or not answers or not all(a in ANSWER_TYPES for a in answers)
+    ):
+        raise VetaError(error(f"{what}: answers must be a non-empty subset of {ANSWER_TYPES}"))
+    table = model.get("breaker", {})
+    failures = table.get("failures", 1) if isinstance(table, dict) else None
+    pause = table.get("pause_s", 0) if isinstance(table, dict) else None
+    if (
+        failures is None
+        or isinstance(failures, bool)
+        or not isinstance(failures, int)
+        or failures < 1
+        or not _is_number(pause)
+        or pause < 0
+    ):
+        raise VetaError(error(f"{what}: breaker needs failures >= 1 (integer) and pause_s >= 0"))
+
+
+def _check_model(point_id, model_id, model, answer_type):
+    """A model a point names: its kind/adapter pair, its keys, its answer types."""
+    kind = model["kind"]
+    adapter = model_adapter(model)
+    if adapter != "library" and kind not in KIND_ADAPTERS:
+        raise VetaError(error(f"point '{point_id}' names model '{model_id}' of unsupported kind '{kind}'"))
+    if adapter is None:
+        raise VetaError(error(f"model '{model_id}' (kind '{kind}') must name its adapter"))
+    if adapter != "library" and (not isinstance(adapter, str) or adapter not in KIND_ADAPTERS[kind]):
+        raise VetaError(error(f"model '{model_id}': kind '{kind}' does not run on adapter {adapter!r}"))
+    _check_adapter_keys(model_id, model, adapter)
+    _check_model_options(model_id, model)
+    if answer_type["type"] not in model_answers(model):
+        raise VetaError(
+            error(
+                f"decider '{model_id}' (kind '{kind}') cannot answer "
+                f"type '{answer_type['type']}' of point '{point_id}'"
+            )
+        )
 
 
 def _check_point(point_id, point, models):
@@ -52,15 +190,7 @@ def _check_point(point_id, point, models):
             raise VetaError(error(f"point '{point_id}' names unknown model '{model_id}'"))
         model = models[model_id]
         kind = model["kind"]
-        if kind not in SUPPORTED_KINDS:
-            raise VetaError(error(f"point '{point_id}' names model '{model_id}' of unsupported kind '{kind}'"))
-        if answer_type["type"] not in KIND_ANSWER_TYPES[kind]:
-            raise VetaError(
-                error(
-                    f"decider '{model_id}' (kind '{kind}') cannot answer "
-                    f"type '{answer_type['type']}' of point '{point_id}'"
-                )
-            )
+        _check_model(point_id, model_id, model, answer_type)
         if kind == "knn-lexical":
             k = model.get("k", 5)
             if (
@@ -91,7 +221,14 @@ def load_config(config_path):
     for model_id, model in data.get("models", {}).items():
         if not isinstance(model, dict) or not isinstance(model.get("kind"), str):
             raise VetaError(error(f"model '{model_id}' needs a string 'kind'"))
+        _refuse_secrets(model_id, model)
         models[model_id] = model
+
+    launcher = data.get("launcher")
+    if launcher is not None:
+        if not isinstance(launcher, dict):
+            raise VetaError(error("invalid [launcher] table"))
+        _check_command("[launcher]", launcher)
 
     sources = [(path, data.get("point", {}))]
     for raw in data.get("points", {}).get("files", []):
@@ -107,4 +244,4 @@ def load_config(config_path):
                 raise VetaError(error(f"duplicate point id '{point_id}'"))
             points[point_id] = _check_point(point_id, point, models)
 
-    return Config(path, local, points, models)
+    return Config(path, local, points, models, launcher, data.get("budget"))

@@ -20,8 +20,8 @@ non-zero when any scenario fails and prints one `PASS`/`FAIL` line per scenario 
 ## Twin mode (R16.2)
 
 `--twin A B` runs every scenario twice, once per command, in fresh stores. Both runs must pass, and their
-`journal.jsonl` and `outcomes.jsonl` must then agree **line by line** after masking `time`, `cost` and
-generated `ask_id`s (`a-` + 12 hex); everything else — hashes, answers, decider order, confidence — must be
+`journal.jsonl`, `outcomes.jsonl` and `breaker.json` (one JSON object) must then agree **line by line** after
+masking `time`, `cost`, `opened_at` and generated `ask_id`s (`a-` + 12 hex); everything else — hashes, answers, decider order, confidence — must be
 identical. A step may carry `cli = "A"` or `cli = "B"`: such a scenario runs **once**, each step through its
 tagged command (untagged steps go to A), all in one shared store — the mixed-run check that one
 implementation's stores are the other's material (`stores/cross-read.toml`). The runner additionally demands
@@ -58,6 +58,29 @@ expect_journal = [{ask_id = "a-1", answer = "yes"}]   # optional: expected journ
 - `expect_journal` is checked after the step's process exits, against `<local>/journal.jsonl` resolved from the
   scenario's config. Steps share the stores, so later steps see earlier journal lines.
 - An empty `expect` (or none) demands empty stdout — the success shape of `outcome`.
+
+### Fixtures for models (slice 2)
+
+- **Executable files.** A `[files]` entry whose content starts with `#!` is made executable (`0o755`), so a
+  scenario carries its fake models as `#!/bin/sh` scripts and names them `./script.sh` in the config (paths
+  resolve against the configuration folder). Scripts stay portable: sh, `cat`, `printf`, `sleep`; a script
+  that must outlive its timeout uses `exec sleep N` so the kill leaves no child holding the pipe. A script
+  can pick its output by matching its stdin (`case "$input" in *GOODCASE*) …`).
+- **`{port}` and `[server]`.** A scenario with a `[server]` table gets a local stdlib HTTP server on
+  `127.0.0.1`, started before the first step and stopped after the last. The text `{port}` is replaced by its
+  port in `config` and in every `files` content. Optional keys: `expect_auth = "Bearer k"` (a request whose
+  `Authorization` header differs gets status 401, body `{}`), and `[[server.response]]` entries
+  `{status = 200, body = '…', delay_s = 0}` served in order, the last one repeated when the list runs out
+  (default: one `200` with `{}`). Only POST is served. In twin mode each of the two runs starts its own
+  server, on the **same** port (the model's `url` is part of its `state_hash`).
+- **Per-step `env` and `sleep_s`.** `env = {NAME = "value"}` is added to the process environment (the
+  runner's own environment is inherited otherwise); `sleep_s = 1.1` sleeps before the step runs (the
+  circuit-breaker scenarios wait out `pause_s = 1` this way).
+- **`forbid_text = ["…"]`** (per step): the run fails if any of the strings appears in the step's stdout, in
+  `journal.jsonl` or in `breaker.json` — the way the secret-never-leaks scenario checks an absence.
+- **Areas.** `r2` also holds the load refusals of models and adapters; `r3` the remote champion that defers;
+  `r4` the launcher (`prompt-v1` pinned byte for byte by `launcher-prompt-hash.toml`); `r5` deferral reasons,
+  budget, sampling and the breaker; `r7` the adapters that answer.
 
 ## Shared behaviour the scenarios pin down
 

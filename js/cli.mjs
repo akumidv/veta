@@ -9,7 +9,7 @@ import { canonicalJson } from "./canonical.mjs";
 import { VetaError, error, parseJson } from "./contract.mjs";
 import { Engine } from "./engine.mjs";
 
-export function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2)) {
   const command = argv[0];
   const configIndex = argv.indexOf("--config");
   const configPath = configIndex >= 0 ? argv[configIndex + 1] : undefined;
@@ -34,7 +34,7 @@ export function main(argv = process.argv.slice(2)) {
     if (!line) continue;
     try {
       const message = parseJson(line);
-      if (command === "ask") console.log(canonicalJson(engine.ask(message)));
+      if (command === "ask") console.log(canonicalJson(await engine.ask(message)));
       else engine.outcome(message);
     } catch (exc) {
       refused = true;
@@ -46,5 +46,5 @@ export function main(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  process.exit(main());
+  process.exit(await main());
 }

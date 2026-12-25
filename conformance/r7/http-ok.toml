@@ -1,0 +1,42 @@
+# R7.2 — an http model answers; the bearer key comes from the environment variable the config names.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."ext:h"]
+kind = "external"
+adapter = "http"
+url = "http://127.0.0.1:{port}/ask"
+timeout_s = 5
+api_key_env = "VETA_CONF_KEY"
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:h"]
+champion = "ext:h"
+'''
+
+[server]
+expect_auth = "Bearer k-123"
+
+[[server.response]]
+status = 200
+body = '{"schema":"veta.answer","answer":"yes","confidence":0.9}'
+
+[[step]]
+command = "ask"
+env = {VETA_CONF_KEY = "k-123"}
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", answer = "yes", confidence = 0.9, answered_by = {decider = "external", model = "ext:h", params = "default"}, deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "ext:h", status = "ok", answer = "yes", confidence = 0.9}]},
+]
+expect_journal = [
+  {ask_id = "a-1", answer = "yes", champion = "ext:h"},
+]

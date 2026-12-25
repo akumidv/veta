@@ -1,0 +1,36 @@
+# R7.1 — a kind/adapter pairing outside the table (decision-model over process) is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."dm:p"]
+kind = "decision-model"
+adapter = "process"
+command = ["./fake.sh"]
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["dm:p"]
+champion = "dm:p"
+'''
+
+[files]
+"fake.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.answer","answer":"yes"}'
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.error"},
+]

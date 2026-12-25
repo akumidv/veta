@@ -117,3 +117,101 @@ inside the package. The package is not published, so this is deferred until publ
   contain a literal U+2028/U+2029.
 - `<local>/cases/<point>.jsonl`: the labelled case cache the lexical kNN reads (harvest will write it; today
   tests and scenarios do), with the same torn-tail tolerance. Each line: `{"case_hash", "text", "label", "source"}`.
+### Models, adapters, budget, breaker (slice 2)
+
+Both implementations follow this section exactly; the conformance corpus pins it.
+
+**Registry.** `[models."id"]` is `kind` + `adapter` + the adapter's keys. Kinds run in this slice: `knn-lexical`,
+`external`, `math`, `neural`, `decision-model`, `llm`. Adapters per kind: `knn-lexical` → `builtin`; `external`,
+`math`, `neural` → `process` or `http`; `decision-model` → `http`; `llm` → `launcher`; any kind → `library`.
+Any other pairing is refused at load (for a model a point names). The default adapter is `builtin` for
+`knn-lexical`, `launcher` for `llm`, `http` for `decision-model`; `external`/`math`/`neural` must name theirs.
+A model may declare `answers = ["choice", ...]` (a subset of the five types); the default is all five for
+`external`/`math`/`neural` and for any `library` model, `choice`/`binary`/`probability` for `decision-model`, all
+five for `llm`, `choice`/`binary` for `knn-lexical`. A point whose type is not in the list is refused at load (R2.4).
+A model is **remote** when its adapter is `http` or `launcher`, else local; `remote = true|false` overrides.
+
+**Secrets (R2.3).** A key named `api_key`, `token`, `secret` or `password` (any case, at any depth of a model's
+table) is refused at load: `model '<id>': key '<key>' holds a secret; secrets are named by env var (<key>_env)`.
+The secret value is never in an answer, a journal line, a `reason` or an `explain`; an `explain` that contains it
+has it replaced by `[redacted]`.
+
+**Engine API.** Python `Engine(config_path, adapters=None, launcher=None, clock=time.time)`; node
+`new Engine(configPath, {adapters, launcher, clock})`. **The node `ask` is async** (`await engine.ask(...)`,
+`outcome` stays synchronous); Python stays synchronous. `clock()` returns epoch seconds (a number). A point that
+names a `library` model with no object in `adapters`, or an `llm` model with neither a `launcher` callable nor
+`[launcher]` in the config, is refused when the `Engine` is created (`library adapter needs the API` at the CLI).
+`adapters = {"model-id": obj}`: `obj.ask(ask) -> veta.answer` (node: may return a Promise). Nothing is imported by name
+(R7.4). A session is the life of one `Engine`.
+
+**Order and budget.** The champion's model (if not `rule`) is called first, then the other deciders in declared
+order; the `deciders` list keeps declared order. For each decider: a **local** one (builtin, process, library) is
+called on every ask, subject only to the breaker; a **remote** one is first sampled, then checked against the breaker,
+then against the budget. Checks, in order:
+1. sampling (remote, non-champion only): called if `int(sha256(ask_id + "\n" + model_id).hexdigest()[:8], 16) / 2**32
+   < sampling.remote` (default `0`); else `skipped`, `reason = "sampling"`;
+2. breaker: open → `skipped`, `reason = "circuit open"`;
+3. budget (remote only): ask `budget = {calls, tokens}` and session `[budget]`; if either has no calls left
+   (`used >= calls`) or `tokens_used >= tokens` → `skipped`, `reason = "over budget"`. A call that starts counts:
+   one call, plus `cost.tokens` when the adapter reports it. No limit means unlimited. The secret is resolved
+   before the budget is charged (`missing secret <NAME>` charges nothing).
+The champion is never sampled out but obeys the breaker and the budget; if it is not `ok`, the rule answers.
+
+**Deferral (R5).** A timeout, a non-zero exit, output that is not JSON, a `schema` other than `veta.answer`, a
+missing `answer`, an answer that does not fit the point's type (`value_fits_type`), an invalid `confidence` (a
+number in [0, 1]), `interval` (two numbers) or `cost.tokens` (non-negative integer), an HTTP non-2xx → `deferred`
+with a `reason`. Reasons are fixed strings so the twins agree: `timeout`, `exit code <N>`, `cannot start process`,
+`connection failed`, `HTTP <status>`, `not JSON`, `not a veta.answer`, `no answer`, `answer does not fit type <type>`,
+`invalid confidence`, `invalid interval`, `invalid cost`, `missing secret <NAME>`, `unparsable`,
+`library error: <message>`, `launcher error: <message>`. A decider entry is `{decider, model, status, answer?,
+confidence?, interval?, reason?, prompt?, cost}`; `cost` is `{ms, tokens?}`.
+
+**Circuit-breaker.** Per model, `breaker = {failures = 3, pause_s = 60}`. State in `<local>/breaker.json`, one
+canonical JSON line `{model_id: {"failures": N, "opened_at": <seconds or null>}}`, written atomically (temp file,
+rename) and only when it changes; read before each model call. A deferral adds 1 to `failures`; when `failures >=
+limit`, `opened_at = clock()`. A success deletes the model's entry. Open means `failures >= limit` and
+`clock() - opened_at < pause_s`; after the pause one trial call is made — success closes, a failure re-opens
+(`opened_at = clock()`). Skips never touch the state. The breaker covers every non-builtin model.
+
+**process.** `command = [...]` (a non-empty string array), `timeout_s` (default 10, a positive number). A command
+element starting with `./`, `../` or `~/` is resolved like a store path (against the configuration folder, `~`
+expanded); others are used as written. The process inherits the environment and the working directory. stdin is
+one line: the canonical JSON of the ask as received with `ask_id` set; stdout (stripped) is one `veta.answer`.
+`answer`, `confidence`, `interval`, `cost.tokens`, `explain` are taken from it. On a timeout the whole process
+group is killed.
+
+**http.** `url`, `timeout_s` (10), optional `api_key_env`. POST, `Content-Type: application/json`, the same body as
+`process` stdin, the `veta.answer` as the response body. With `api_key_env` the header is `Authorization: Bearer
+<value>`; the variable is read at ask time, absent or empty → `deferred`, `missing secret <NAME>`.
+
+**launcher.** `[launcher] command = [...]`, optional `timeout_s` (default 30), paths as in `process`. Its stdin is one
+line `{"target": "<model.target>", "prompt": "<text>"}` (canonical JSON); its stdout is either plain text or a
+JSON object `{"text": "...", "tokens": N}` (an object with a string `text`; anything else is plain text). An `Engine`
+`launcher` callable `(target, prompt) -> str | {"text", "tokens"}` takes precedence. A launcher that raises is
+`launcher error: <message>`; a launcher process fails as `process` does. `params` of an `llm` model is `prompt-v1`
+(in `answered_by`, the state hash and the journal). The decider entry carries `"prompt": content_hash(<prompt text>)`.
+No prompt text is written anywhere.
+
+**Prompt `prompt-v1`.** Lines joined by `\n`, no trailing newline:
+```
+Question: <point.question, else the point id>
+Answer type: <choice|binary|number|probability|ranking>
+Allowed values: <see below>
+Text: <case.text>                  (only if "text" is in the point's reads and case.text is a string)
+Facts: <canonical JSON of case.facts>      (only if "facts" is read and case.facts is present)
+Features: <canonical JSON of case.features>  (only if "features" is read and case.features is present)
+Reply with the answer on one line.
+```
+`reads` absent means all three. The three blocks come in this order whatever the order of `reads`. Allowed values:
+`choice` → the values joined by `, `; `binary` → `yes, no`; `number` → `a number`; `probability` → `a number from 0 to 1`;
+`ranking` → `a JSON array that is an ordering of ` + canonical JSON of `items`.
+
+**Parsing launcher text.** Take the first non-empty line, trimmed. Strip leading and trailing whitespace and the
+characters `` . , ; : ! ? " ' ` ( ) [ ] { } * `` for `choice` and `binary`. `choice`: equal, case-insensitively
+(`lower()`), to one of `values` → that value. `binary`: `yes`/`true` → `true`, `no`/`false` → `false`.
+`number`/`probability`: the first match of `-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?` read as a float; a probability outside
+[0, 1] fails. `ranking`: the line parsed as a JSON array that is a permutation of `items`. Anything else:
+`deferred`, `unparsable`. `confidence` is absent.
+
+**library.** No import by name: the core names no import facility (R7.4). A library failure is
+`library error: <message>`.

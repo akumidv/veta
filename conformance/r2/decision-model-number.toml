@@ -1,0 +1,29 @@
+# R2.4 — an http decision-model answers choice/binary/probability only: a number point is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."dm:h"]
+kind = "decision-model"
+adapter = "http"
+url = "http://127.0.0.1:9/ask"
+
+[point."p.n"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 1}
+deciders = ["dm:h"]
+champion = "dm:h"
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.error"},
+]

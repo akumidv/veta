@@ -1,0 +1,49 @@
+# R4.2, R5 — text that does not parse is deferred `unparsable` (a choice outside values, a probability above 1).
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[launcher]
+command = ["./launch.sh"]
+
+[models."llm:fake"]
+kind = "llm"
+target = "fake-1"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["llm:fake"]
+champion = "llm:fake"
+
+[point."p.prob"]
+answer = {type = "probability"}
+rule = {kind = "constant", value = 0.9}
+deciders = ["llm:fake"]
+champion = "llm:fake"
+'''
+
+[files]
+"launch.sh" = '''
+#!/bin/sh
+input=$(cat)
+case "$input" in
+  *"Answer type: choice"*) printf 'banana\n' ;;
+  *) printf '1.5\n' ;;
+esac
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-c","point":"p.choice","case":{"text":"x"}}',
+  '{"schema":"veta.ask","ask_id":"a-p","point":"p.prob","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-c", answer = "no", answered_by = {decider = "rule", model = "rule", params = "default"}, deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "llm", model = "llm:fake", status = "deferred", reason = "unparsable"}]},
+  {schema = "veta.answer", ask_id = "a-p", answer = 0.9, answered_by = {decider = "rule", model = "rule", params = "default"}, deciders = [{decider = "rule", status = "ok"}, {decider = "llm", model = "llm:fake", status = "deferred", reason = "unparsable"}]},
+]

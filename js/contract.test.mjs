@@ -53,12 +53,12 @@ test("test_parse_int_beyond_double_refused", () => {
   assert.equal(parseJson('{"n":9007199254740992}').n, 2 ** 53);
 });
 
-test("test_api_equals_cli", (t) => {
+test("test_api_equals_cli", async (t) => {
   const config = makeConfig(workspace(t));
   const message = ask({ ask_id: "a-fixed", case: { facts: { severity: "4" } } });
   const [code, out] = cli(config, "ask", [message]);
   assert.equal(code, 0);
-  const fromApi = new Engine(config).ask(message);
+  const fromApi = await new Engine(config).ask(message);
   assert.deepEqual(withoutCost(fromApi), withoutCost(out[0]));
 });
 
