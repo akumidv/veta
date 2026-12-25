@@ -273,3 +273,17 @@ test("test_core_has_no_dynamic_import", () => {
     assert.ok(!/\brequire\b|createRequire/.test(source), `${file}: require`);
   }
 });
+
+test("test_unexpected_adapter_exception_names_only_its_type", async (t) => {
+  const root = workspace(t);
+  const text = modelsConfig({ models: { "lib:one": 'kind = "math"\nadapter = "library"' }, champion: "lib:one" });
+  const config = makeConfig(root, { text });
+  const engine = new Engine(config, { adapters: { "lib:one": { ask: async () => ({}) } } });
+  engine._callAdapter = async () => {
+    throw new TypeError("token=hunter2");
+  };
+  const out = await engine.ask(ask({ case: { text: "x" } }));
+  const lib = out.deciders.find((entry) => entry.model === "lib:one");
+  assert.equal(lib.reason, "error: TypeError");
+  assert.equal(out.answer, "no");
+});

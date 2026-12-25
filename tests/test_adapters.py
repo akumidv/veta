@@ -238,3 +238,18 @@ def test_no_dynamic_import_in_source():
     banned = re.compile(r"importlib|__import__|import_module|\bexec\(|\beval\(|runpy|pkgutil")
     for path in sorted((REPO / "src" / "veta").rglob("*.py")):
         assert not banned.search(path.read_text(encoding="utf-8")), path
+
+
+def test_unexpected_adapter_exception_names_only_its_type(make_config):
+    """A non-deferral exception is a deferral that names the type, never the message (it may hold a secret)."""
+    models = '[models."lib:one"]\nkind = "math"\nadapter = "library"\n'
+    config = make_config(point_config(models, ["lib:one"], champion="lib:one"))
+    engine = Engine(config, adapters={"lib:one": FakeLibrary(["yes"])})
+
+    def broken(ask, point_id, point):
+        raise TypeError("token=hunter2")
+
+    engine._callers["lib:one"].call = broken
+    answer = engine.ask(ASK)
+    assert entry(answer, "lib:one")["reason"] == "error: TypeError"
+    assert answer["answer"] == "no"
