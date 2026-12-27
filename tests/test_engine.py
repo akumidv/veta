@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import time
 
 import jsonschema
 
@@ -334,3 +335,135 @@ def test_ask_id_reaches_the_model(make_config):
     fake = FakeLibrary(["yes"])
     answer = Engine(config, adapters={"m": fake}).ask(ASK)
     assert fake.calls[0]["ask_id"] == answer["ask_id"]
+
+
+SESSION_CONFIG_HEAD = "\n[budget]\ncalls = 1\n"
+
+
+def session_status(engine, session):
+    return entries(engine.ask(dict(ASK, session=session)))["m"]["status"]
+
+
+def test_session_budget_across_processes(make_config, cli):
+    models = '[models."m"]\nkind = "external"\nadapter = "process"\ncommand = ["sh", "./m.sh"]\nremote = true\n'
+    text = point_config(models, ["m"], head=SESSION_CONFIG_HEAD, extra="sampling = {remote = 1.0}")
+    config = make_config(text, files={"m.sh": f"cat >/dev/null\necho '{answer_body('yes')}'\n"})
+    seen = []
+    for session in ("s-1", "s-1", "s-2"):
+        code, out = cli(config, "ask", [dict(ASK, session=session)])
+        assert code == 0
+        seen.append(entries(out[0])["m"])
+    assert [e["status"] for e in seen] == ["ok", "skipped", "ok"]
+    assert seen[1]["reason"] == "over budget"
+
+
+def test_session_missing_secret_is_given_back_and_tokens_added(make_config, monkeypatch):
+    monkeypatch.delenv("VETA_TEST_KEY", raising=False)
+    models = (
+        '[models."m"]\nkind = "external"\nadapter = "http"\nurl = "http://127.0.0.1:1/"\n'
+        'api_key_env = "VETA_TEST_KEY"\n'
+    )
+    text = point_config(models, ["m"], head=SESSION_CONFIG_HEAD, extra="sampling = {remote = 1}")
+    config = make_config(text)
+    Engine(config, clock=Clock()).ask(dict(ASK, session="__proto__"))
+    state = config.parent / "r" / "sessions.json"
+    assert state.read_text(encoding="utf-8") == '{"__proto__":{"calls":0,"time":1000,"tokens":0}}\n'
+
+    tokened = sampled_config(make_config, lib_models("m"), ["m"], head=SESSION_CONFIG_HEAD, folder="tok")
+    Engine(tokened, adapters={"m": FakeLibrary(["yes"], tokens=7)}, clock=Clock()).ask(dict(ASK, session="s"))
+    assert (tokened.parent / "r" / "sessions.json").read_text(encoding="utf-8") == (
+        '{"s":{"calls":1,"time":1000,"tokens":7}}\n'
+    )
+
+
+def test_session_without_limit_or_name_stores_nothing(make_config):
+    config = sampled_config(make_config, lib_models("m"), ["m"])
+    Engine(config, adapters={"m": FakeLibrary(["yes"])}).ask(dict(ASK, session="s"))
+    limited = sampled_config(make_config, lib_models("m"), ["m"], head=SESSION_CONFIG_HEAD, folder="limited")
+    Engine(limited, adapters={"m": FakeLibrary(["yes"])}).ask(ASK)
+    for made in (config, limited):
+        assert not (made.parent / "r" / "sessions.json").exists()
+
+
+def test_sessions_expire_after_seven_days(make_config):
+    config = sampled_config(make_config, lib_models("m"), ["m"], head=SESSION_CONFIG_HEAD)
+    clock = Clock()
+    engine = Engine(config, adapters={"m": FakeLibrary(["yes"])}, clock=clock)
+    assert session_status(engine, "s-1") == "ok"
+    clock.now += 7 * 86400
+    assert session_status(engine, "s-1") == "skipped"
+    clock.now += 1
+    assert session_status(engine, "s-2") == "ok"
+    state = json.loads((config.parent / "r" / "sessions.json").read_text(encoding="utf-8"))
+    assert list(state) == ["s-2"]
+    clock.now += 7 * 86400 + 1
+    assert session_status(engine, "s-2") == "ok"
+
+
+@pytest.mark.parametrize(
+    "content", ["{broken", "[1]", '{"s": 3}', '{"s": {"calls": "x", "tokens": 0, "time": 1000}}']
+)
+def test_damaged_sessions_file_means_no_charges(make_config, content):
+    config = sampled_config(make_config, lib_models("m"), ["m"], head=SESSION_CONFIG_HEAD)
+    state = config.parent / "r" / "sessions.json"
+    state.parent.mkdir()
+    state.write_text(content, encoding="utf-8")
+    engine = Engine(config, adapters={"m": FakeLibrary(["yes"])}, clock=Clock())
+    assert [session_status(engine, "s"), session_status(engine, "s")] == ["ok", "skipped"]
+
+
+def sleepers(make_config, shadow, champion=None, extra_model="", folder="conf"):
+    """A quick champion-capable library model and two process models that sleep."""
+    command = 'kind = "external"\nadapter = "process"\ncommand = ["sh", "./m.sh"]'
+    models = (
+        f'[models."a"]\n{command}\n{extra_model}\n[models."b"]\n{command}\n'
+        '[models."c"]\nkind = "math"\nadapter = "library"\n'
+    )
+    text = point_config(models, ["a", "b", "c"], champion=champion, head=f"\n[shadow]\ntime_s = {shadow}\n")
+    return make_config(text, files={"m.sh": "sleep 5\n"}, folder=folder)
+
+
+def test_shadow_time_limit(make_config):
+    config = sleepers(make_config, 0.3, champion="c")
+    started = time.monotonic()
+    answer = Engine(config, adapters={"c": FakeLibrary(["yes"])}).ask(ASK)
+    assert time.monotonic() - started < 3
+    assert answer["answer"] == "yes"
+    seen = entries(answer)
+    assert (seen["a"]["status"], seen["a"]["reason"]) == ("deferred", "shadow time limit")
+    assert (seen["b"]["status"], seen["b"]["reason"]) == ("skipped", "shadow time limit")
+    breaker = json.loads((config.parent / "r" / "breaker.json").read_text(encoding="utf-8"))
+    assert list(breaker) == ["a"]
+
+    # a model's own, smaller timeout is still `timeout`; the champion is exempt
+    own = sleepers(make_config, 3, extra_model="timeout_s = 0.2\n", champion="c", folder="own")
+    own.write_text(own.read_text(encoding="utf-8").replace('["a", "b", "c"]', '["a", "c"]'), encoding="utf-8")
+    assert entries(Engine(own, adapters={"c": FakeLibrary(["yes"])}).ask(ASK))["a"]["reason"] == "timeout"
+    exempt = sleepers(make_config, 0.1, champion="a", extra_model="timeout_s = 0.4\n", folder="exempt")
+    seen = entries(Engine(exempt, adapters={"c": FakeLibrary(["yes"])}).ask(ASK))
+    assert seen["a"]["reason"] == "timeout"
+
+
+def test_shadow_limit_cuts_http_and_the_launcher_command_only(make_config, fake_server):
+    server = fake_server([{"body": answer_body("yes"), "delay_s": 1}])
+    models = f'[models."h"]\nkind = "external"\nadapter = "http"\nurl = "{server.url}"\n'
+    head = "\n[shadow]\ntime_s = 0.2\n"
+    config = make_config(point_config(models, ["h"], head=head, extra="sampling = {remote = 1}"))
+    assert entries(Engine(config).ask(ASK))["h"]["reason"] == "shadow time limit"
+
+    llm = '[models."l"]\nkind = "llm"\n'
+    launched = head + '[launcher]\ncommand = ["sh", "./l.sh"]\n'
+    command = make_config(
+        point_config(llm, ["l"], head=launched, extra="sampling = {remote = 1}"),
+        files={"l.sh": "sleep 5\n"},
+        folder="command",
+    )
+    seen = entries(Engine(command).ask(ASK))["l"]
+    assert (seen["status"], seen["reason"]) == ("deferred", "shadow time limit")
+    assert "prompt" in seen
+
+    def slow(target, prompt):
+        time.sleep(0.4)
+        return "yes"
+
+    assert entries(Engine(command, launcher=slow).ask(ASK))["l"]["status"] == "ok"

@@ -46,9 +46,8 @@ The shared vectors live in `conformance/vectors/canonical.json`: each implementa
 
 A hash is `"sha256:" + the first 16 hex digits` of SHA-256 over the UTF-8 bytes of the canonical JSON.
 
-**Known limitation (deferred):** the Python validator resolves `schemas/` relative to the source tree, which
-works for an editable install and for running from `src/`; a non-editable wheel would need the schemas packaged
-inside the package. The package is not published, so this is deferred until publication.
+The files live once, in `schemas/`. The npm package carries the folder; the Python wheel carries it as `veta/schemas`,
+and a source tree or an editable install reads the repository's copy.
 
 ### Messages
 
@@ -101,7 +100,7 @@ inside the package. The package is not published, so this is deferred until publ
 ### Journal, outcomes, case cache
 
 - `<local>/journal.jsonl`: one line per ask,
-  `{"schema": "veta.journal", "ask_id", "point", "time", "state_hash", "case_hash", "artifact"?, "answer",
+  `{"schema": "veta.journal", "ask_id", "point", "time", "state_hash", "case_hash", "artifact"?, "subject"?, "answer",
   "interval"?, "confidence"?, "answered_by", "champion", "deciders"}`. `time` is ISO-8601 UTC with `Z`.
   No case text, features or facts ever appear in a journal line.
 - `state_hash` hashes the canonical JSON of
@@ -109,14 +108,14 @@ inside the package. The package is not published, so this is deferred until publ
   where `models` covers **only the point's own `deciders`** (keys ending in `_env` removed) and `params` maps
   each of those ids to its parameters version (`"default"` in this slice). A model the point does not name
   never affects its hash. `case_hash` hashes the canonical JSON of the ask's `case` as received.
-- `<local>/outcomes.jsonl`: the accepted `veta.outcome` object plus `"time"` (same format). An outcome for an
-  unknown `ask_id` is accepted (late outcomes).
+- `<local>/outcomes.jsonl`: the accepted `veta.outcome` object plus `"time"` (same format). An outcome for an unknown `ask_id` is accepted (late outcomes); the check of a known one is in slice 3 below.
 - Both files are append-only, one line flushed at a time. On read, a torn last line is ignored; a broken line
   that is not the last is an error. Before appending, a torn tail (the file not ending in `\n`) is truncated
   away, so a crash fragment never swallows the next line. Lines are delimited by `\n` only — a JCS string may
   contain a literal U+2028/U+2029.
 - `<local>/cases/<point>.jsonl`: the labelled case cache the lexical kNN reads (harvest will write it; today
   tests and scenarios do), with the same torn-tail tolerance. Each line: `{"case_hash", "text", "label", "source"}`.
+
 ### Models, adapters, budget, breaker (slice 2)
 
 Both implementations follow this section exactly; the conformance corpus pins it.
@@ -147,7 +146,8 @@ names a `library` model with no object in `adapters`, or an `llm` model with nei
 **Order and budget.** The champion's model (if not `rule`) is called first, then the other deciders in declared
 order; the `deciders` list keeps declared order. For each decider: a **local** one (builtin, process, library) is
 called on every ask, subject only to the breaker; a **remote** one is first sampled, then checked against the breaker,
-then against the budget. Checks, in order:
+then against the budget. Checks, in order (slice 3 adds the shadow limit
+between 1 and 2):
 1. sampling (remote, non-champion only): called if `int(sha256(ask_id + "\n" + model_id).hexdigest()[:8], 16) / 2**32
    < sampling.remote` (default `0`); else `skipped`, `reason = "sampling"`;
 2. breaker: open → `skipped`, `reason = "circuit open"`;
@@ -176,7 +176,7 @@ limit`, `opened_at = clock()`. A success deletes the model's entry. Open means `
 **process.** `command = [...]` (a non-empty string array), `timeout_s` (default 10, a positive number). A command
 element starting with `./`, `../` or `~/` is resolved like a store path (against the configuration folder, `~`
 expanded); others are used as written. The process inherits the environment and the working directory. stdin is
-one line: the canonical JSON of the ask as received with `ask_id` set; stdout (stripped) is one `veta.answer`.
+one line: the canonical JSON of the sent ask (slice 3, *What a decider receives*); stdout (stripped) is one `veta.answer`.
 `answer`, `confidence`, `interval`, `cost.tokens`, `explain` are taken from it. On a timeout the whole process
 group is killed.
 
@@ -215,3 +215,65 @@ characters `` . , ; : ! ? " ' ` ( ) [ ] { } * `` for `choice` and `binary`. `cho
 
 **library.** No import by name: the core names no import facility (R7.4). A library failure is
 `library error: <message>`.
+
+### Identity, reads, sessions, the shadow limit, pending (slice 3)
+
+Both implementations follow this section exactly; where it differs from an earlier one, it wins.
+
+**The lock.** `<local>/lock` is created exclusively (`O_CREAT | O_EXCL`; `wx` in node) and holds a random token. It is
+held only while a store is read and written, never during a model call. A holder that finds it taken retries every
+10 ms; a lock whose file is more than 10 s old by its modification time is a crash's and is removed; after 15 s of
+waiting the operation fails with `veta.error`, `cannot lock <path>`. A release removes the file only when it still holds
+the holder's token. Every append to `journal.jsonl` and `outcomes.jsonl` and every change of `sessions.json` is made
+under it. Known limitation: two processes that remove one stale lock at the same instant may both enter.
+
+**Ask identity.** `veta.ask` takes the optional strings `subject` and `session`. The journal line carries `subject` when
+the ask did, never `session`. An `ask_id` the host gave and the journal already holds is refused: `veta.error`,
+`repeated ask_id: <id>`, with `ask_id`. It is checked after the point is known and before any decider is called, and
+again under the lock before the line is appended; a second ask refused there has already called its deciders, and stays
+charged. The scan skips a line that does not parse. A generated id is not checked.
+
+**What a decider receives.** `reads` absent means `text`, `features` and `facts`. The *reduced case* holds those of the
+three that the point declares and the ask's `case` has, and nothing else. The rule, the lexical kNN and the `prompt-v1`
+template see only the reduced case. The *sent ask* — the body of `process` and `http`, the argument of a `library`
+object — is `{"schema", "ask_id", "point", "case": <reduced case>, "want"?}`, `want` as received when present.
+`case_hash` still hashes the `case` as received. Refused at load:
+
+- `match`, `table`: `point '<id>': rule needs 'facts', which reads does not declare`;
+- `threshold` with neither declared: `point '<id>': rule needs 'features' or 'facts', which reads does not declare`;
+- `knn-lexical`: `point '<id>': decider '<model>' needs 'text', which reads does not declare`.
+
+**The shadow limit.** `[shadow] time_s`, a positive number, default 10; anything else is refused at load:
+`[shadow]: time_s must be a positive number`. It bounds the wall time (a monotonic clock) of all non-builtin challengers
+of one ask together; the clock starts after the champion's call. The checks of a challenger are, in order: sampling,
+shadow limit, breaker, budget.
+
+- No time left → `skipped`, `shadow time limit`; nothing charged, the breaker untouched.
+- A call gets the smaller of its own timeout and the time left. When the time left was the smaller and it runs out →
+  `deferred`, `shadow time limit`; charged and counted by the breaker as any deferral. Otherwise `timeout`, as before.
+- `process`, `http` and the `[launcher]` command are cut off. The `http` limit covers the whole exchange, the body
+  included. A `library` object and an `Engine` `launcher` callable run in the host's process and are not cut off.
+- The champion and `builtin` deciders are exempt. `time_s` is not part of the `state_hash`.
+
+**Session budget.** With `session` in the ask and at least one limit in `[budget]`, the session's counters are
+`<local>/sessions.json`, one canonical JSON line `{"<session>": {"calls": N, "tokens": N, "time": <clock() seconds>}}`,
+written atomically (temp file, rename); they replace the engine's own counters for that ask. In one hold of the lock the
+budget is checked and the call counted, before the call starts; exhausted → `skipped`, `over budget`. A call that did not
+start (`missing secret`) is given back. `tokens` are added when the call returns. An entry whose `time` is more
+than 7 days before `clock()` counts for nothing and is dropped at the next write. A missing or damaged file means no charges, as for the breaker. With no
+`session` or no limit nothing is stored and the counters live in the `Engine`. The ask's own `budget` works as before.
+A session name is data: any string, `__proto__` included, is a key like another.
+
+**The label's type.** When the outcome's `ask_id` is in the journal and its point is in the configuration, `label` and
+`value`, whichever are present, are checked before anything is written; a misfit is `veta.error` with `ask_id`,
+`label does not fit type <type>` or `value does not fit type <type>`, the label first. `label` fits as an answer of the type does; a
+`probability` point also takes a boolean, the event it estimated. `value` fits only `number` and `probability`, the
+latter within [0, 1]. An unknown `ask_id`, or a point no longer configured, is accepted unchecked. The journal scan skips
+a line that does not parse; of several lines with the id the last counts.
+
+**Pending.** `veta pending [<point>] --config C` reads no stdin and prints, in the journal's order, one line per journal
+line whose `ask_id` has no outcome of any source: `{"schema": "veta.pending", "ask_id", "point", "artifact"?,
+"subject"?, "answer", "case_hash"}` (`schemas/pending.schema.json`). With `<point>` only its lines. A point the
+configuration lacks → `veta.error`, `unknown point: <point>`, exit 2. No pending ask → empty stdout, exit 0. A broken line
+that is not the last is an error, as on every read. The library API is `engine.pending(point=None)` in Python and
+`engine.pending(point)` in node (synchronous), returning the list.

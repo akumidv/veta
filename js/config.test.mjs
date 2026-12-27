@@ -164,7 +164,8 @@ test("test_secret_by_env_name", async (t) => {
   assert.equal(server.requests[0].headers.authorization, `Bearer ${secret}`);
   assert.equal(answer.answer, "yes");
   assert.equal(answer.explain, "got Bearer [redacted] and [redacted]");
-  const [code, out] = await cliAsync(config, "ask", [message], { VETA_TEST_SECRET: secret });
+  // another id: the journal already holds a-1
+  const [code, out] = await cliAsync(config, "ask", [{ ...message, ask_id: "a-2" }], { VETA_TEST_SECRET: secret });
   assert.equal(code, 0);
   assert.equal(out[0].explain, "got Bearer [redacted] and [redacted]");
   const stdout = JSON.stringify(out) + JSON.stringify(answer);
@@ -200,4 +201,49 @@ test("test_model_registry_checks", (t) => {
     () => new Engine(makeConfig(root, { folder: "launch", text: CHOICE_CONFIG + '\n[launcher]\ncommand = "x"\n' })),
     (exc) => exc instanceof VetaError && exc.message.error.includes("launcher")
   );
+});
+
+test("test_undeclared_field_refused_at_load", (t) => {
+  const root = workspace(t);
+  const refused = (text, message, folder) =>
+    assert.throws(
+      () => new Engine(makeConfig(root, { text, folder })),
+      (exc) => {
+        assert.ok(exc instanceof VetaError);
+        assert.equal(exc.message.error, message);
+        return true;
+      }
+    );
+  const knn = modelsConfig({ models: { "k:a": 'kind = "knn-lexical"' }, pointExtra: 'reads = ["facts"]' });
+  refused(knn, "point 'report.is_defect': decider 'k:a' needs 'text', which reads does not declare", "knn");
+  const rule = (body, reads) =>
+    modelsConfig({ models: {}, rule: `rule = {${body}, then = "yes", else = "no"}`, pointExtra: `reads = ${reads}` });
+  const facts = "point 'report.is_defect': rule needs 'facts', which reads does not declare";
+  refused(rule('kind = "match", fact = "c", equals = "x"', '["text"]'), facts, "match");
+  const table = modelsConfig({
+    models: {},
+    rule: 'rule = {kind = "table", fact = "c", map = {x = "yes"}, default = "no"}',
+    pointExtra: 'reads = ["text", "features"]',
+  });
+  refused(table, facts, "table");
+  refused(
+    rule('kind = "threshold", fact = "s", at_least = 1', '["text"]'),
+    "point 'report.is_defect': rule needs 'features' or 'facts', which reads does not declare",
+    "threshold"
+  );
+  for (const [i, reads] of ['["features"]', '["facts"]'].entries()) {
+    new Engine(makeConfig(root, { text: rule('kind = "threshold", fact = "s", at_least = 1', reads), folder: `ok${i}` }));
+  }
+});
+
+test("test_shadow_time_checked", (t) => {
+  const root = workspace(t);
+  for (const [i, value] of ["0", "-1", '"5"', "true"].entries()) {
+    assert.throws(
+      () => new Engine(makeConfig(root, { text: CHOICE_CONFIG + `\n[shadow]\ntime_s = ${value}\n`, folder: `s${i}` })),
+      (exc) => exc instanceof VetaError && exc.message.error === "[shadow]: time_s must be a positive number",
+      value
+    );
+  }
+  assert.equal(new Engine(makeConfig(root, { folder: "default" })).config.shadow.time_s, 10);
 });

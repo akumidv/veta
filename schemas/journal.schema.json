@@ -11,6 +11,7 @@
     "state_hash": { "type": "string" },
     "case_hash": { "type": "string" },
     "artifact": { "type": "string" },
+    "subject": { "type": "string" },
     "answer": { "$ref": "#/$defs/answer_value" },
     "interval": { "type": "array", "items": { "type": "number" } },
     "confidence": { "type": "number", "minimum": 0, "maximum": 1 },

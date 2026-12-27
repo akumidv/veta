@@ -17,6 +17,7 @@ prefix, `veta`, is one constant.
 | `veta.ask` | host → veta | a point, a case (`text`, `features`, `facts`), a budget, an optional pointer to the artifact |
 | `veta.answer` | veta → host | the answer, its confidence, who answered, the rule's answer, every decider's status |
 | `veta.outcome` | host → veta | the label (or the observed value) for an earlier ask, and who labelled it |
+| `veta.pending` | veta → host | an ask that has no outcome yet, for a labeller to look up |
 | `veta.error` | veta → host | the condition that refused a message, with the value |
 
 A kind changes by addition only: a reader ignores a field it does not know and refuses a kind it does not know. A
@@ -76,7 +77,7 @@ veta/
   docs/design.md               # the module's design
   docs/records.md              # decision records: traces, supervision, retrospective, harvest
   docs/spec.md                 # the requirements, each with its test
-  docs/decisions.md            # its own decision log, once it is written
+  docs/adr/                    # accepted decisions, one record per topic
 ```
 
 ## Documents
@@ -85,11 +86,68 @@ veta/
   cycle, the test that judges a change.
 - [docs/records.md](docs/records.md) — the decision kept where it was made: record kinds and format, the formatter
   and parser, versions, supervision, the retrospective, harvest, the evidence rules.
+- [docs/adr/](docs/adr/0001-the-decision-module.md) — the accepted decisions with their reasons.
 - [docs/spec.md](docs/spec.md) — the requirements, in `R<n>` and GIVEN / WHEN / THEN form.
 
 ## Install
 
-Not published yet.
+veta is not in a package registry; take it from the repository's `main` branch. Neither package has dependencies.
+
+```
+pip install "veta @ git+https://github.com/akumidv/veta@main"     # Python 3.12 or newer
+npm install github:akumidv/veta#main                              # node 22 or newer
+```
+
+`main` moves; pin a commit in place of `main` where a build must reproduce.
+
+## Quick start
+
+One configuration file, here `veta.toml`; its paths are relative to its own folder:
+
+```toml
+schema = "veta.config"
+
+[stores]
+local = ".local/veta"          # the journal and the outcomes; keep it out of git
+
+[point."report.is_defect"]
+question = "Is this report a real defect?"
+answer = {type = "choice", values = ["yes", "no"]}
+reads = ["features"]
+rule = {kind = "threshold", feature = "severity", at_least = 3, then = "yes", else = "no"}
+```
+
+Ask, list what has no label yet, and send the label. The commands are the same in both packages:
+
+```
+echo '{"schema": "veta.ask", "ask_id": "a-1", "point": "report.is_defect", "case": {"features": {"severity": 4}}}' \
+  | veta ask --config veta.toml
+veta pending --config veta.toml
+echo '{"schema": "veta.outcome", "ask_id": "a-1", "label": "yes", "source": "owner"}' \
+  | veta outcome --config veta.toml
+```
+
+The answer is `"yes"`, from the rule. From code, in Python and in node (where `ask` is asynchronous):
+
+```python
+from veta import Engine
+
+engine = Engine("veta.toml")
+answer = engine.ask({"schema": "veta.ask", "point": "report.is_defect", "case": {"features": {"severity": 4}}})
+engine.outcome({"schema": "veta.outcome", "ask_id": answer["ask_id"], "label": "yes", "source": "owner"})
+```
+
+```js
+import { Engine } from "veta";
+
+const engine = new Engine("veta.toml");
+const answer = await engine.ask({ schema: "veta.ask", point: "report.is_defect", case: { features: { severity: 4 } } });
+engine.outcome({ schema: "veta.outcome", ask_id: answer.ask_id, label: "yes", source: "owner" });
+```
+
+The public API is `Engine` (`ask`, `outcome`, `pending`), `VetaError` and `PREFIX`. Models, budgets and every message
+shape are in [schemas/README.md](schemas/README.md). The review cycle, which learns from the labels, is not built yet:
+until then the labels accumulate, and a point's champion changes only by editing the configuration.
 
 ## License
 

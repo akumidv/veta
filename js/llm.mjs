@@ -1,6 +1,7 @@
 // The prompt (prompt-v1) and the parsing of a launcher's text into the point's type.
 
 import { canonicalJson } from "./canonical.mjs";
+import { readsOf } from "./config.mjs";
 import { parseJson } from "./contract.mjs";
 import { valueFitsType } from "./rules.mjs";
 
@@ -26,7 +27,7 @@ function allowedValues(answerType) {
 
 /** The deterministic prompt text for a point and a case. */
 export function buildPrompt(pointId, point, case_) {
-  const reads = point.reads ?? ["text", "facts", "features"];
+  const reads = readsOf(point);
   const lines = [
     `Question: ${point.question ?? pointId}`,
     `Answer type: ${point.answer.type}`,

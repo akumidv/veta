@@ -7,11 +7,12 @@ import time
 from . import adapters as adapter_kinds
 from . import knn, llm, rules, validate
 from .breaker import Breaker
-from .budget import Budget
+from .budget import Budget, SessionBudget
 from .canonical import content_hash
-from .config import load_config, model_adapter, model_breaker, model_is_remote
+from .config import CASE_FIELDS, load_config, model_adapter, model_breaker, model_is_remote, point_reads
 from .contract import PREFIX, VetaError, error, kind_error
-from .journal import append_line, now
+from .journal import append_line, find_line, now, read_lines
+from .lock import locked
 
 
 def _ms(since):
@@ -28,15 +29,34 @@ def _params(model):
     return llm.PROMPT_VERSION if model["kind"] == "llm" else "default"
 
 
+def _reduced_case(case, point):
+    """What a decider receives: the fields the point declares and the case has."""
+    reads = point_reads(point)
+    return {key: case[key] for key in CASE_FIELDS if key in reads and key in case}
+
+
+def _label_fits(label, answer_type):
+    if answer_type["type"] == "probability" and isinstance(label, bool):
+        return True  # the event the point estimated
+    try:
+        return rules.value_fits_type(label, answer_type)
+    except TypeError:
+        return False
+
+
+def _value_fits(value, answer_type):
+    return answer_type["type"] in ("number", "probability") and rules.value_fits_type(value, answer_type)
+
+
 class Engine:
-    """One Engine is one session: the budget counters live as long as it does."""
+    """An ask that names no session shares the Engine's own counters, which live as long as it does."""
 
     def __init__(self, config_path, adapters=None, launcher=None, clock=time.time):
         self.config = load_config(config_path)
         self.adapters = adapters or {}
         self.clock = clock
         self.breaker = Breaker(self.config.local / "breaker.json", clock)
-        self.session = Budget(self.config.budget)
+        self.counters = Budget(self.config.budget)
         self._launcher = launcher or self._config_launcher()
         self._callers = self._build_callers()
         self._state_hashes = {}
@@ -90,23 +110,18 @@ class Engine:
     def _skipped(self, reason):
         return {"status": "skipped", "reason": reason}
 
-    def _gate(self, model_id, model, ask_id, is_champion, rate, budgets):
-        """The reason to skip this model for this ask, or None (order: sampling, breaker, budget)."""
-        remote = model_is_remote(model)
-        if remote and not is_champion and not _sampled(ask_id, model_id, rate):
-            return "sampling"
-        failures, pause_s = model_breaker(model)
-        if self.breaker.is_open(model_id, failures, pause_s):
-            return "circuit open"
-        if remote and any(budget.exhausted() for budget in budgets):
-            return "over budget"
-        return None
+    def _session_budget(self, ask):
+        """The counters the config's [budget] is kept in for this ask."""
+        limited = any(key in self.config.budget for key in ("calls", "tokens"))
+        if "session" not in ask or not limited:
+            return self.counters
+        return SessionBudget(self.config.local, ask["session"], self.config.budget, self.clock)
 
-    def _call(self, model_id, model, ask, point_id, point, budgets):
+    def _call(self, model_id, model, ask, point_id, point, budgets, limit_s):
         """Call a non-builtin model; a deferral feeds the breaker, a success closes it."""
         started = True
         try:
-            result = self._callers[model_id].call(ask, point_id, point)
+            result = self._callers[model_id].call(ask, point_id, point, limit_s)
         except adapter_kinds.Deferral as deferral:
             started = deferral.started
             result = {"status": "deferred", "reason": deferral.reason}
@@ -114,19 +129,21 @@ class Engine:
                 result["prompt"] = deferral.prompt
         except Exception as exc:
             result = {"status": "deferred", "reason": f"error: {type(exc).__name__}"}
-        if model_is_remote(model):
-            if started:
-                for budget in budgets:
-                    budget.charge_call()
-            for budget in budgets:
-                budget.charge_tokens(result.get("tokens", 0))
+        for budget in budgets:
+            if not started:
+                budget.release()
+            budget.charge_tokens(result.get("tokens", 0))
         if result["status"] == "ok":
             self.breaker.record_success(model_id)
         else:
             self.breaker.record_failure(model_id, model_breaker(model)[0])
         return result
 
-    def _run_model(self, point_id, point, model_id, ask, is_champion, ask_budget):
+    def _run_model(self, point_id, point, model_id, ask, is_champion, session_budget, ask_budget, deadline):
+        """Gate and call one model (order: sampling, shadow limit, breaker, budget).
+
+        `deadline` is the shadow limit's end on the monotonic clock, None for the champion.
+        """
         model = self.config.models[model_id]
         if model_adapter(model) == "builtin":
             try:
@@ -134,12 +151,24 @@ class Engine:
                 return knn.answer(cases, ask["case"].get("text", ""), model.get("k", 5))
             except Exception as exc:
                 return {"status": "deferred", "reason": str(exc)}
-        budgets = [self.session, ask_budget]
+        remote = model_is_remote(model)
         rate = point.get("sampling", {}).get("remote", 0)
-        reason = self._gate(model_id, model, ask["ask_id"], is_champion, rate, budgets)
-        if reason is not None:
-            return self._skipped(reason)
-        return self._call(model_id, model, ask, point_id, point, budgets)
+        if remote and not is_champion and not _sampled(ask["ask_id"], model_id, rate):
+            return self._skipped("sampling")
+        if deadline is not None and time.monotonic() >= deadline:
+            return self._skipped(adapter_kinds.SHADOW_LIMIT)
+        failures, pause_s = model_breaker(model)
+        if self.breaker.is_open(model_id, failures, pause_s):
+            return self._skipped("circuit open")
+        budgets = []
+        if remote:
+            # The session's check and count are one step; the call is counted before it starts.
+            if ask_budget.exhausted() or not session_budget.reserve():
+                return self._skipped("over budget")
+            ask_budget.reserve()
+            budgets = [session_budget, ask_budget]
+        limit_s = None if deadline is None else max(deadline - time.monotonic(), 0.001)
+        return self._call(model_id, model, ask, point_id, point, budgets, limit_s)
 
     def _entry(self, model_id, result):
         entry = {"decider": self.config.models[model_id]["kind"], "model": model_id, "status": result["status"]}
@@ -170,27 +199,62 @@ class Engine:
         point = self.config.points.get(point_id)
         if point is None:
             raise VetaError(error(f"unknown point: {point_id}", ask_id))
-        if ask_id is None:
+        try:
+            return self._answer(ask, point_id, point)
+        except VetaError as exc:
+            if ask_id is not None:
+                exc.message.setdefault("ask_id", ask_id)
+            raise
+
+    def _refuse_repeated(self, ask_id):
+        if find_line(self.config.local / "journal.jsonl", ask_id) is not None:
+            raise VetaError(error(f"repeated ask_id: {ask_id}", ask_id))
+
+    def _answer(self, ask, point_id, point):
+        given_id = ask.get("ask_id")
+        if given_id is None:
             ask_id = "a-" + secrets.token_hex(6)
+        else:
+            ask_id = given_id
+            try:
+                self._refuse_repeated(given_id)
+            except OSError as exc:
+                raise VetaError(error(f"cannot read journal: {exc}", ask_id)) from exc
         case = ask["case"]
+        reduced = _reduced_case(case, point)
 
         started = time.perf_counter()
-        rule_answer = rules.evaluate(point["rule"], case)
+        rule_answer = rules.evaluate(point["rule"], reduced)
         rule_explain = f"rule ({point['rule']['kind']})"
         deciders = [
             {"decider": "rule", "answer": rule_answer, "status": "ok", "cost": {"ms": _ms(started)}}
         ]
         champion = point.get("champion", "rule")
+        session_budget = self._session_budget(ask)
         ask_budget = Budget(ask.get("budget"))
-        message = dict(ask, ask_id=ask_id)
+        sent = {"schema": ask["schema"], "ask_id": ask_id, "point": point_id, "case": reduced}
+        if "want" in ask:
+            sent["want"] = ask["want"]
         # The champion goes first so it gets the budget before the challengers; entries keep declared order.
         declared = point.get("deciders", [])
         order = sorted(declared, key=lambda model_id: model_id != champion)
         results = {}
+        shadow_end = None
         for model_id in order:
+            is_champion = model_id == champion
+            if not is_champion and shadow_end is None:
+                # The shadow limit's clock starts after the champion's call.
+                shadow_end = time.monotonic() + self.config.shadow_time_s
             started = time.perf_counter()
             results[model_id] = self._run_model(
-                point_id, point, model_id, message, model_id == champion, ask_budget
+                point_id,
+                point,
+                model_id,
+                sent,
+                is_champion,
+                session_budget,
+                ask_budget,
+                None if is_champion else shadow_end,
             )
             results[model_id]["ms"] = _ms(started)
         for model_id in declared:
@@ -239,17 +303,38 @@ class Engine:
             "champion": champion,
             "deciders": deciders,
         }
-        if "artifact" in ask:
-            line["artifact"] = ask["artifact"]
+        for key in ("artifact", "subject"):
+            if key in ask:
+                line[key] = ask[key]
         if confidence is not None:
             line["confidence"] = confidence
         if interval is not None:
             line["interval"] = interval
         try:
-            append_line(self.config.local / "journal.jsonl", line)
+            with locked(self.config.local):
+                # Again under the lock: a parallel ask may have written the id meanwhile.
+                if given_id is not None:
+                    self._refuse_repeated(given_id)
+                append_line(self.config.local / "journal.jsonl", line)
         except OSError as exc:
             raise VetaError(error(f"cannot write journal: {exc}", ask_id)) from exc
         return response
+
+    def _check_label(self, outcome):
+        """A known ask's outcome must fit its point's type; an unknown one is accepted unchecked."""
+        ask_id = outcome["ask_id"]
+        try:
+            asked = find_line(self.config.local / "journal.jsonl", ask_id)
+        except OSError as exc:
+            raise VetaError(error(f"cannot read journal: {exc}", ask_id)) from exc
+        point_id = asked.get("point") if asked is not None else None
+        point = self.config.points.get(point_id) if isinstance(point_id, str) else None
+        if point is None:
+            return
+        answer_type = point["answer"]
+        for key, fits in (("label", _label_fits), ("value", _value_fits)):
+            if key in outcome and not fits(outcome[key], answer_type):
+                raise VetaError(error(f"{key} does not fit type {answer_type['type']}", ask_id))
 
     def outcome(self, outcome):
         if not isinstance(outcome, dict):
@@ -260,9 +345,38 @@ class Engine:
         errs = validate.validate(outcome, validate.load_schema("outcome"))
         if errs:
             raise VetaError(error("invalid veta.outcome: " + "; ".join(errs), ask_id))
+        self._check_label(outcome)
         line = dict(outcome)
         line["time"] = now()
         try:
-            append_line(self.config.local / "outcomes.jsonl", line)
+            with locked(self.config.local):
+                append_line(self.config.local / "outcomes.jsonl", line)
+        except VetaError as exc:
+            exc.message.setdefault("ask_id", ask_id)
+            raise
         except OSError as exc:
             raise VetaError(error(f"cannot write outcomes: {exc}", ask_id)) from exc
+
+    def pending(self, point=None):
+        """The journalled asks with no outcome of any source, as `veta.pending` dicts in journal order."""
+        if point is not None and point not in self.config.points:
+            raise VetaError(error(f"unknown point: {point}"))
+        try:
+            asked = read_lines(self.config.local / "journal.jsonl")
+            outcomes = read_lines(self.config.local / "outcomes.jsonl")
+        except OSError as exc:
+            raise VetaError(error(f"cannot read the stores: {exc}")) from exc
+        labelled = {
+            row["ask_id"] for row in outcomes if isinstance(row, dict) and isinstance(row.get("ask_id"), str)
+        }
+        required = ("ask_id", "point", "answer", "case_hash")
+        lines = []
+        for row in asked:
+            if not isinstance(row, dict) or not all(key in row for key in required):
+                continue
+            if row["ask_id"] in labelled or (point is not None and row["point"] != point):
+                continue
+            line = {"schema": f"{PREFIX}.pending"}
+            line.update((key, row[key]) for key in (*required, "artifact", "subject") if key in row)
+            lines.append(line)
+        return lines

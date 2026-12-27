@@ -26,16 +26,19 @@ KIND_ANSWER_TYPES = {
 REMOTE_ADAPTERS = {"http", "launcher"}
 SECRET_KEYS = {"api_key", "token", "secret", "password"}
 DEFAULT_BREAKER = {"failures": 3, "pause_s": 60}
+DEFAULT_SHADOW_TIME_S = 10
+CASE_FIELDS = ("text", "features", "facts")
 
 
 class Config:
-    def __init__(self, path, local, points, models, launcher=None, budget=None):
+    def __init__(self, path, local, points, models, launcher=None, budget=None, shadow_time_s=DEFAULT_SHADOW_TIME_S):
         self.path = path
         self.local = local
         self.points = points
         self.models = models
         self.launcher = launcher
         self.budget = budget or {}
+        self.shadow_time_s = shadow_time_s
 
 
 def model_adapter(model):
@@ -60,6 +63,11 @@ def model_breaker(model):
     """(failures, pause_s) with the defaults filled in."""
     table = model.get("breaker", {})
     return table.get("failures", DEFAULT_BREAKER["failures"]), table.get("pause_s", DEFAULT_BREAKER["pause_s"])
+
+
+def point_reads(point):
+    """The case fields the point declares; `reads` absent means all of them."""
+    return point.get("reads", CASE_FIELDS)
 
 
 def resolve_command(base, command):
@@ -171,6 +179,25 @@ def _check_model(point_id, model_id, model, answer_type):
         )
 
 
+def _check_rule_reads(point_id, point):
+    reads = point_reads(point)
+    kind = point["rule"]["kind"]
+    if kind in ("match", "table") and "facts" not in reads:
+        raise VetaError(error(f"point '{point_id}': rule needs 'facts', which reads does not declare"))
+    if kind == "threshold" and "features" not in reads and "facts" not in reads:
+        raise VetaError(
+            error(f"point '{point_id}': rule needs 'features' or 'facts', which reads does not declare")
+        )
+
+
+def _shadow_time_s(data):
+    table = data.get("shadow", {})
+    time_s = table.get("time_s", DEFAULT_SHADOW_TIME_S) if isinstance(table, dict) else None
+    if not _is_number(time_s) or time_s <= 0:
+        raise VetaError(error("[shadow]: time_s must be a positive number"))
+    return time_s
+
+
 def _check_point(point_id, point, models):
     errs = validate.validate(point, validate.load_schema("point"))
     if errs:
@@ -184,6 +211,7 @@ def _check_point(point_id, point, models):
         check_rule(point["rule"], answer_type)
     except ValueError as exc:
         raise VetaError(error(f"point '{point_id}': {exc}")) from exc
+    _check_rule_reads(point_id, point)
     deciders = point.get("deciders", [])
     for model_id in deciders:
         if model_id not in models:
@@ -192,6 +220,10 @@ def _check_point(point_id, point, models):
         kind = model["kind"]
         _check_model(point_id, model_id, model, answer_type)
         if kind == "knn-lexical":
+            if "text" not in point_reads(point):
+                raise VetaError(
+                    error(f"point '{point_id}': decider '{model_id}' needs 'text', which reads does not declare")
+                )
             k = model.get("k", 5)
             if (
                 isinstance(k, bool)
@@ -244,4 +276,4 @@ def load_config(config_path):
                 raise VetaError(error(f"duplicate point id '{point_id}'"))
             points[point_id] = _check_point(point_id, point, models)
 
-    return Config(path, local, points, models, launcher, data.get("budget"))
+    return Config(path, local, points, models, launcher, data.get("budget"), _shadow_time_s(data))

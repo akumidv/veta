@@ -3,7 +3,7 @@
 import math
 import re
 
-from .adapters import Deferral, non_negative_int
+from .adapters import Deferral, ProcessLauncher, non_negative_int
 from .canonical import canonical_json, content_hash
 from .contract import parse_json
 from .rules import value_fits_type
@@ -94,9 +94,13 @@ class LauncherCaller:
         self.target = target
         self.launcher = launcher
 
-    def _launch(self, prompt):
+    def _launch(self, prompt, limit_s):
         try:
-            raw = self.launcher(self.target, prompt)
+            # Only the `[launcher]` command can be cut off; a host's callable runs in the host's process.
+            if isinstance(self.launcher, ProcessLauncher):
+                raw = self.launcher(self.target, prompt, limit_s)
+            else:
+                raw = self.launcher(self.target, prompt)
         except Deferral:
             raise
         except Exception as exc:
@@ -112,11 +116,11 @@ class LauncherCaller:
             return raw, None
         raise Deferral("launcher error: expected text or {text, tokens}")
 
-    def call(self, ask, point_id, point):
+    def call(self, ask, point_id, point, limit_s=None):
         prompt = build_prompt(point_id, point, ask["case"])
         digest = content_hash(prompt)
         try:
-            text, tokens = self._launch(prompt)
+            text, tokens = self._launch(prompt, limit_s)
             result = {"status": "ok", "answer": parse_text(text, point["answer"])}
         except Deferral as deferral:
             deferral.prompt = digest

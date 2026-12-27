@@ -2,7 +2,9 @@
 
 import json
 import re
+import socket
 import stat
+import threading
 import time
 
 import pytest
@@ -172,8 +174,10 @@ def test_launcher_adapter(make_config):
     assert GOLDEN_PROMPT not in (config.parent / "r" / "journal.jsonl").read_text(encoding="utf-8")
 
     # unparsable text, a raising launcher and a bad token count are deferrals
-    for result, reason in [("who knows", "unparsable"), ("", "unparsable"), ({"text": "yes", "tokens": -2}, "invalid cost")]:
-        answer = Engine(config, launcher=lambda target, prompt, r=result: r).ask(ASK)
+    for i, (result, reason) in enumerate(
+        [("who knows", "unparsable"), ("", "unparsable"), ({"text": "yes", "tokens": -2}, "invalid cost")]
+    ):
+        answer = Engine(config, launcher=lambda target, prompt, r=result: r).ask(dict(ASK, ask_id=f"a-bad{i}"))
         assert (entry(answer, "llm:one")["status"], entry(answer, "llm:one")["reason"]) == ("deferred", reason)
         assert entry(answer, "llm:one")["prompt"] == content_hash(GOLDEN_PROMPT)
         assert answer["answer"] == "no"
@@ -199,10 +203,10 @@ def test_launcher_from_config_command(make_config):
     assert sent == {"target": "big", "prompt": GOLDEN_PROMPT}
 
     script(config, "launch.sh", "cat >/dev/null\necho 'maybe'\n")
-    assert entry(Engine(config).ask(ASK), "llm:one")["reason"] == "unparsable"
+    assert entry(Engine(config).ask(dict(ASK, ask_id="a-2")), "llm:one")["reason"] == "unparsable"
 
     # a callable beats the [launcher] table
-    answer = Engine(config, launcher=lambda target, prompt: "yes").ask(ASK)
+    answer = Engine(config, launcher=lambda target, prompt: "yes").ask(dict(ASK, ask_id="a-3"))
     assert entry(answer, "llm:one")["answer"] == "yes"
 
     # no launcher at all: refused when the Engine is created
@@ -223,7 +227,7 @@ def test_library_adapter_explicit(make_config):
 
     # an exception is a deferral
     broken = FakeLibrary([RuntimeError("bad")])
-    answer = Engine(config, adapters={"lib:one": broken}).ask(ASK)
+    answer = Engine(config, adapters={"lib:one": broken}).ask(dict(ASK, ask_id="a-2"))
     assert entry(answer, "lib:one")["reason"] == "library error: bad"
     assert answer["answer"] == "no"
 
@@ -246,10 +250,101 @@ def test_unexpected_adapter_exception_names_only_its_type(make_config):
     config = make_config(point_config(models, ["lib:one"], champion="lib:one"))
     engine = Engine(config, adapters={"lib:one": FakeLibrary(["yes"])})
 
-    def broken(ask, point_id, point):
+    def broken(ask, point_id, point, limit_s):
         raise TypeError("token=hunter2")
 
     engine._callers["lib:one"].call = broken
     answer = engine.ask(ASK)
     assert entry(answer, "lib:one")["reason"] == "error: TypeError"
     assert answer["answer"] == "no"
+
+
+def test_only_read_fields_sent(make_config, fake_server):
+    server = fake_server([{"body": answer_body("yes")}])
+    models = (
+        '[models."p"]\nkind = "external"\nadapter = "process"\ncommand = ["sh", "./m.sh"]\n'
+        f'[models."h"]\nkind = "external"\nadapter = "http"\nurl = "{server.url}"\n'
+        '[models."l"]\nkind = "llm"\n'
+        '[models."o"]\nkind = "math"\nadapter = "library"\n'
+    )
+    extra = 'reads = ["facts"]\nsampling = {remote = 1}'
+    config = make_config(point_config(models, ["p", "h", "l", "o"], extra=extra))
+    script(config, "m.sh", f'cat > "$(dirname "$0")/stdin.txt"\necho \'{answer_body("yes")}\'\n')
+    fake = FakeLibrary(["yes"])
+    prompts = []
+
+    def launcher(target, prompt):
+        prompts.append(prompt)
+        return "yes"
+
+    message = dict(
+        ASK,
+        case={"text": "hidden-text", "facts": {"f": "seen"}, "features": {"n": 7}, "other": 1},
+        artifact="hidden-artifact",
+        subject="hidden-subject",
+        session="hidden-session",
+        budget={"calls": 9},
+        priority="hidden-priority",
+        want={"explain": True},
+    )
+    Engine(config, adapters={"o": fake}, launcher=launcher).ask(message)
+    sent = {
+        "schema": "veta.ask",
+        "ask_id": "a-1",
+        "point": "report.is_defect",
+        "case": {"facts": {"f": "seen"}},
+        "want": {"explain": True},
+    }
+    assert (config.parent / "stdin.txt").read_text(encoding="utf-8") == canonical_json(sent) + "\n"
+    assert server.requests[0]["body"] == canonical_json(sent)
+    assert fake.calls == [sent]
+    assert "hidden" not in prompts[0] and "Features" not in prompts[0]
+    assert 'Facts: {"f":"seen"}' in prompts[0]
+    line = json.loads((config.parent / "r" / "journal.jsonl").read_text(encoding="utf-8"))
+    assert line["case_hash"] == content_hash(message["case"])
+    assert line["subject"] == "hidden-subject"
+    assert "session" not in line
+
+
+def test_reads_absent_sends_all(make_config):
+    models = '[models."o"]\nkind = "math"\nadapter = "library"\n'
+    config = make_config(point_config(models, ["o"]))
+    fake = FakeLibrary(["yes"])
+    case = {"text": "t", "facts": {"f": "s"}, "features": {"n": 1}}
+    Engine(config, adapters={"o": fake}).ask(dict(ASK, case=dict(case, other=1)))
+    assert fake.calls[0]["case"] == case
+    assert "want" not in fake.calls[0]
+
+
+def test_http_limit_covers_the_whole_exchange(make_config):
+    """A server that trickles never trips the socket timeout; the deadline still cuts it off."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n"
+
+    def serve(prefix):
+        conn, _ = listener.accept()
+        with conn:
+            conn.recv(65536)
+            try:
+                conn.sendall(prefix)
+                while not stop.wait(0.05):
+                    conn.sendall(b"x")
+            except OSError:
+                pass  # the client hung up
+
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}/"
+    try:
+        # trickled headers, then a trickled body
+        for i, prefix in enumerate([b"HTTP/1.1 200 OK\r\nX: ", head]):
+            thread = threading.Thread(target=serve, args=(prefix,), daemon=True)
+            thread.start()
+            config = http_config(make_config, url, "timeout_s = 0.4\n", champion="dm:one", folder=f"t{i}")
+            started = time.monotonic()
+            answer = Engine(config).ask(ASK)
+            assert time.monotonic() - started < 3
+            assert entry(answer, "dm:one")["reason"] == "timeout"
+            thread.join(2)
+    finally:
+        stop.set()
+        listener.close()

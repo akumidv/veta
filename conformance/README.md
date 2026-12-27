@@ -20,9 +20,10 @@ non-zero when any scenario fails and prints one `PASS`/`FAIL` line per scenario 
 ## Twin mode (R16.2)
 
 `--twin A B` runs every scenario twice, once per command, in fresh stores. Both runs must pass, and their
-`journal.jsonl`, `outcomes.jsonl` and `breaker.json` (one JSON object) must then agree **line by line** after
-masking `time`, `cost`, `opened_at` and generated `ask_id`s (`a-` + 12 hex); everything else — hashes, answers, decider order, confidence — must be
-identical. A step may carry `cli = "A"` or `cli = "B"`: such a scenario runs **once**, each step through its
+`journal.jsonl`, `outcomes.jsonl`, `breaker.json` and `sessions.json` (one JSON object each for the last two)
+must then agree **line by line** after masking `time`, `cost`, `opened_at` and generated `ask_id`s (`a-` +
+12 hex); everything else — hashes, answers, decider order, confidence — must be identical. A line that is not
+JSON (a scenario may seed a broken one) is compared as text. A step may carry `cli = "A"` or `cli = "B"`: such a scenario runs **once**, each step through its
 tagged command (untagged steps go to A), all in one shared store — the mixed-run check that one
 implementation's stores are the other's material (`stores/cross-read.toml`). The runner additionally demands
 one `state_hash` per point across the lines the two commands wrote. In single-CLI mode the tags are ignored.
@@ -41,7 +42,8 @@ local = "r"
 "points.toml" = "…"              # e.g. point files, the labelled case cache under r/cases/
 
 [[step]]                         # one or more steps, run in order against the same stores
-command = "ask"                  # "ask" or "outcome"
+command = "ask"                  # "ask", "outcome" or "pending"
+args = ["p.choice"]              # optional: extra arguments after the command name (`veta pending <point>`)
 cli = "A"                        # optional, twin mode only: route this step to command A or B
 stdin = ['{"schema":"veta.ask",…}']   # array of strings, one JSON object per line
 exit = 0                         # expected process exit code (default 0)
@@ -77,10 +79,15 @@ expect_journal = [{ask_id = "a-1", answer = "yes"}]   # optional: expected journ
   runner's own environment is inherited otherwise); `sleep_s = 1.1` sleeps before the step runs (the
   circuit-breaker scenarios wait out `pause_s = 1` this way).
 - **`forbid_text = ["…"]`** (per step): the run fails if any of the strings appears in the step's stdout, in
-  `journal.jsonl` or in `breaker.json` — the way the secret-never-leaks scenario checks an absence.
+  `journal.jsonl`, `breaker.json` or `sessions.json` — the way the secret-never-leaks scenario checks an
+  absence.
 - **Areas.** `r2` also holds the load refusals of models and adapters; `r3` the remote champion that defers;
   `r4` the launcher (`prompt-v1` pinned byte for byte by `launcher-prompt-hash.toml`); `r5` deferral reasons,
-  budget, sampling and the breaker; `r7` the adapters that answer.
+  budget, sampling and the breaker, plus the session budget and the shadow limit; `r6` the journal, outcomes
+  and the label's type; `r7` the adapters that answer; `r15` `veta pending`; `r17` what a decider receives
+  under `reads`. `r1` also holds the ask identity, `r2` the load refusals of `reads` and `[shadow]`.
+- **Seeded stores.** A `[files]` entry may pre-fill a store (`r/journal.jsonl`, `r/sessions.json`) with what no
+  command can produce: a broken line, an old entry, a point no longer configured.
 
 ## Shared behaviour the scenarios pin down
 

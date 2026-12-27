@@ -1,0 +1,36 @@
+# R17 — a rule sees only the reduced case: an undeclared features or facts value does not reach the threshold.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.facts"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}
+reads = ["facts"]
+
+[point."p.features"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}
+reads = ["features"]
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.facts","case":{"features":{"severity":9},"facts":{"severity":"1"}}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.facts","case":{"features":{"severity":1},"facts":{"severity":"9"}}}',
+  '{"schema":"veta.ask","ask_id":"a-3","point":"p.features","case":{"features":{"severity":1},"facts":{"severity":"9"}}}',
+  '{"schema":"veta.ask","ask_id":"a-4","point":"p.features","case":{"features":{"severity":9},"facts":{"severity":"1"}}}',
+  '{"schema":"veta.ask","ask_id":"a-5","point":"p.features","case":{"facts":{"severity":"9"}}}',
+]
+exit = 0
+expect = [
+  {ask_id = "a-1", answer = "no"},
+  {ask_id = "a-2", answer = "yes"},
+  {ask_id = "a-3", answer = "no"},
+  {ask_id = "a-4", answer = "yes"},
+  {ask_id = "a-5", answer = "no"},
+]

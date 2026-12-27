@@ -8,7 +8,10 @@ unknown fields are never refused.
 import json
 from pathlib import Path
 
-_SCHEMAS_DIR = Path(__file__).resolve().parents[2] / "schemas"
+_PACKAGED = Path(__file__).resolve().parent / "schemas"
+# An installed wheel carries the schemas inside the package; a source tree and an editable install
+# read the repository's one copy.
+_SCHEMAS_DIR = _PACKAGED if _PACKAGED.is_dir() else Path(__file__).resolve().parents[2] / "schemas"
 _cache = {}
 
 

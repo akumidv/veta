@@ -1,7 +1,7 @@
 # Decision records: the decision kept where it was made, and learnt from again
 
 > Part of the [decision module](design.md) · extends its §3 (the contract) and §6 (the review cycle, the
-> labeller) · decisions: ADR 0001 (to be written), D01, D03, D06.
+> labeller) · decisions: [ADR 0001](adr/0001-the-decision-module.md), D01, D03, D06, D08.
 > **Stage: design, decided.** No specification of the records yet; the decisions are §12.
 
 ## 1. The problem
@@ -15,7 +15,8 @@ finished work too: closed items, reviewed changes and how their authors resolved
 Four demands follow:
 
 - **The record lives at the artifact**, not only in the module's local journal: anyone with access to the
-  artifact can re-read it, and a lost or foreign checkout loses nothing.
+  artifact can re-read it, and a lost or foreign checkout loses no recorded
+  decision and no label; the shadow answers, kept only in the local journal, are lost with it.
 - **Supervision is part of the decision**: a decider proposes, a supervisor (a person now, an agent later)
   confirms or overrides before the decision is applied, and both answers stay on record.
 - **The record survives a change of the decision logic**: it names points by meaning and version, never by a
@@ -26,7 +27,8 @@ Four demands follow:
 
 A **trace** is one decision moment written where the decision is made: a comment on a work item in a tracker,
 a review comment on a change request in a forge, a line in a local file where no platform exists (a session
-prompt). Its record is a `veta.decision`. The host writes it; the module owns its format, its formatter and its
+prompt). Its record is a `veta.decision`. It is written through the host's record store ([design](design.md) §6.3);
+the module owns its format, its formatter and its
 parser, so every host reads every other host's traces the same way.
 
 A trace has two parts, the way a knowledge note carries machine metadata beside its prose:
@@ -44,13 +46,15 @@ A trace has two parts, the way a knowledge note carries machine metadata beside 
   "schema": "veta.decision",
   "point_set": {"name": "intake", "version": "2.1"},
   "stage": "intake", "round": 1, "mode": "live",
-  "ask_id": "a-7f3c2e", "artifact": "tracker:ITEM-41", "state_hash": "sha256:ab12…",
+  "artifact": "tracker:ITEM-41",
   "points": [
     {"point": "intake.decided", "version": "1.0", "subject": null,
+     "ask_id": "a-7f3c2e", "case_hash": "sha256:ab12…",
      "answer": "yes", "confidence": 0.91, "answered_by": {"model": "decider:flash", "params": "v3"},
      "supervisor": {"kind": "person", "answer": "no", "reason": "the choice of model is still open"},
      "applied": "no"},
     {"point": "intake.repo_match", "version": "1.0", "subject": "pricing-service",
+     "ask_id": "a-90bd14", "case_hash": "sha256:77e0…",
      "answer": "yes", "confidence": 0.84, "answered_by": {"model": "decider:flash", "params": "v3"},
      "supervisor": null, "applied": "yes"}
   ],
@@ -61,6 +65,8 @@ A trace has two parts, the way a knowledge note carries machine metadata beside 
 - **Points by meaning, never by a host's codes.** A host's decision logic may number its steps (a tree's node
   `C4`); the trace names the point (`intake.decided`). The formatter may show the host's label; the parser never
   depends on it.
+- **Each entry carries its own `ask_id` and `case_hash`**: a trace gathers several asks, and one `ask_id` is one ask of
+  one point ([design](design.md) §3.1), so a label finds its answer.
 - **`subject`** names what a per-candidate point was asked about, by a key that survives the next round: a
   repository's name, a review finding's fingerprint (the hash of its file, its anchor and its normalised text) —
   never its number, since a review numbers its findings anew each round; the number shown to readers is
@@ -78,7 +84,7 @@ A trace has two parts, the way a knowledge note carries machine metadata beside 
   for it, `answered_by` is the rule and `fallback` says which decider was down and why
   (`"decider:flash unavailable: timeout"`), so an outage is never read as the model's error (§6, cause
   `unavailable`).
-- **What is published.** The state text never: only its hash. The formatter applies the host's masking to the
+- **What is published.** The case text never: only its hash. The formatter applies the host's masking to the
   supervisor's reason before it is written — the host passes the patterns; secrets, tokens, e-mail addresses and home
   paths are the usual ones. No person's name is in the machine part: the platform shows who wrote the comment,
   and `kind` is enough to rank the label.
@@ -167,18 +173,18 @@ version* of the point and the decider, and who analysed it (a person, or a model
 may analyse again: it adds its own retro record and reads the earlier ones as input, never overwriting them. The
 full analysis stays local; the published gist is enough to analyse again when the local copy is gone.
 
-## 7. Harvest — the journal rebuilt from the artifacts
+## 7. Harvest — the case cache rebuilt from the artifacts
 
-`veta harvest [<point>] [--since]` reads traces, supervision records, retro records and outcomes from the
-artifacts and rebuilds the
-journal, the outcomes and the labelled cases in `local`, which becomes a **cache**: deleted, it is rebuilt.
+`veta harvest [<point>]` reads traces, supervision records, retro records and outcomes from the artifacts and rebuilds
+the case cache in `local`, whole; deleted, it is rebuilt. The rules of the harvest are [design](design.md) §6.3's. The
+journal and the outcomes lines in `local` are written by asks and outcomes, never by a harvest.
 
 - **The module knows no platform.** The module provides the `veta.artifact` line kind, the trace parser and the
-  join. A host gives a **reader** through the `process` adapter: it lists the artifacts with traces and returns their
-  comments and outcome facts as `veta.artifact` lines; the module parses the traces and joins them. A cursor keeps
-  where the last harvest stopped. The readers, and the runs of the harvest, are the host's.
+  join. The `list` operation of the host's record store returns the comments and outcome facts of the artifacts with
+  traces as `veta.artifact` lines; the module parses the traces and joins them. The record store, and the runs of the
+  harvest, are the host's.
 - **The case text stays the host's** (no host code in the module). A harvested label
-  carries the `state_hash`; the host rebuilds the case for that point, and a case whose rebuilt hash differs is
+  carries the `case_hash`; the host rebuilds the case for that point, and a case whose rebuilt hash differs is
   kept out of promotion and listed.
 - **The text as of the decision.** Where the platform keeps an artifact's history, the host rebuilds the state at
   the decision moment; without it, the current text is used and the case is marked `final-text` (§8).
@@ -198,16 +204,17 @@ module's.
 
 ## 9. The material — filters
 
-Every labelled case carries in its metadata: the source (`owner`, `verifier`, `outcome:<rule>`, `delegate`), the
+Every labelled case carries in its metadata: the source (`owner`, `verifier`, `gate`, `outcome:<rule>`, `delegate`), the
 mode (`live`, `replay`), `final-text` when it applies, the point's version, the stage, the labeller, the time it
 was labelled, and whether it is newer than the point's last applied parameters version.
 
-- **Promotion and thresholds use only `owner` and `verifier` labels** on cases that are not `final-text`.
+- **Promotion and thresholds use only `owner`, trusted `verifier` and `gate` labels**, ranked by
+  [design](design.md) §6.1, on cases that are not `final-text`.
 - **A temporal holdout**: fitted on decisions before the last applied parameters version, scored on the ones
   after — the date of the last training is the split, not a filter on the side.
-- **One case per artifact and point in the holdout**, the latest labelled: several asks of one task are not
-  independent cases, and counted apart they make a test of a change too sure ([design](design.md) §6.2).
-- **Retraining is proposed** when the new labelled cases since the last version pass the point's threshold, or the
+- **One case per artifact, subject and point in the holdout**, the latest labelled: several asks about one thing are
+  not independent cases, and counted apart they make a test of a change too sure ([design](design.md) §6.2).
+- **Retraining is proposed** when the new labelled cases since the last review pass the point's threshold, or the
   error on them rises ([design](design.md) §6, step 4).
 
 ## 10. The record kinds — summary
@@ -219,8 +226,9 @@ was labelled, and whether it is newer than the point's last applied parameters v
 | outcome facts | nobody; read from the platform's own state | — |
 | retro record (the gist per version) | the retrospective, confirmed by a person | — |
 | full reasoning, full analysis (`local`, local, richer) | the host, the retrospective | no |
-| journal, outcomes, cases (`local`) | `veta harvest` | yes |
-| accepted cases, parameters versions (`accepted`) | the review cycle | from `local` |
+| journal, outcomes (`local`) | the module, on an ask and an outcome | no |
+| case cache (`local`) | `veta harvest` | yes |
+| parameters versions, aggregates, the case-set hash (`accepted`) | the review cycle | by harvesting the same set |
 
 **Many hosts, one shape.** The module serves its first host and any later one the same way:
 
@@ -229,7 +237,7 @@ was labelled, and whether it is newer than the point's last applied parameters v
 - **Publishing is the host's switch**, per point and per platform, in its configuration: off, the trace stays
   local; on, it goes to the artifact. A host that adopts the module starts with it off.
 - **Each host reads and writes with its own credentials** on its own platforms; the module holds none.
-- **Material leaves a host only masked**: shared cases carry the text, the label, the labeller's kind and the
+- **Material leaves a host only masked**: cases exported in a bundle carry the text, the label, the labeller's kind and the
   date — no session, no author, nothing a masking check refuses.
 
 ## 11. Grounds for the load-bearing choices

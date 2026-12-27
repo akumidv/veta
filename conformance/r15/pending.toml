@@ -1,0 +1,116 @@
+# R15 — `veta pending` lists the unlabelled asks in the journal's order, with artifact and subject when the ask
+# had them; a point filters; an outcome of any source removes the line; an unknown point is refused.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+
+[point."p.binary"]
+answer = {type = "binary"}
+rule = {kind = "constant", value = true}
+
+[point."p.idle"]
+answer = {type = "binary"}
+rule = {kind = "constant", value = true}
+'''
+
+[[step]]
+command = "pending"
+exit = 0
+expect = []
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.choice","case":{"text":"one"},"artifact":"rep-1","subject":"src/a.py"}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.binary","case":{"text":"two"},"session":"SESSION-X"}',
+  '{"schema":"veta.ask","ask_id":"a-3","point":"p.choice","case":{"text":"one"},"subject":"src/b.py"}',
+  '{"schema":"veta.ask","ask_id":"a-4","point":"p.binary","case":{"text":"two"},"artifact":"rep-4"}',
+]
+exit = 0
+expect = [{ask_id = "a-1"}, {ask_id = "a-2"}, {ask_id = "a-3"}, {ask_id = "a-4"}]
+
+[[step]]
+command = "pending"
+forbid_text = ["SESSION-X"]
+exit = 0
+expect = [
+  {schema = "veta.pending", ask_id = "a-1", point = "p.choice", answer = "yes", artifact = "rep-1", subject = "src/a.py", case_hash = "sha256:5a16c51629b5175a"},
+  {schema = "veta.pending", ask_id = "a-2", point = "p.binary", answer = true, case_hash = "sha256:d039f9902822fcdc"},
+  {schema = "veta.pending", ask_id = "a-3", point = "p.choice", answer = "yes", subject = "src/b.py", case_hash = "sha256:5a16c51629b5175a"},
+  {schema = "veta.pending", ask_id = "a-4", point = "p.binary", answer = true, artifact = "rep-4", case_hash = "sha256:d039f9902822fcdc"},
+]
+
+[[step]]
+command = "pending"
+args = ["p.binary"]
+exit = 0
+expect = [
+  {schema = "veta.pending", ask_id = "a-2", point = "p.binary", answer = true, case_hash = "sha256:d039f9902822fcdc"},
+  {schema = "veta.pending", ask_id = "a-4", point = "p.binary", answer = true, artifact = "rep-4", case_hash = "sha256:d039f9902822fcdc"},
+]
+
+[[step]]
+command = "pending"
+args = ["p.idle"]
+exit = 0
+expect = []
+
+[[step]]
+command = "pending"
+args = ["p.none"]
+exit = 2
+expect = [
+  {schema = "veta.error", error = "unknown point: p.none"},
+]
+
+[[step]]
+command = "outcome"
+stdin = [
+  '{"schema":"veta.outcome","ask_id":"a-1","label":"no","source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-4","label":false,"source":"owner"}',
+]
+exit = 0
+expect = []
+
+[[step]]
+command = "pending"
+exit = 0
+expect = [
+  {schema = "veta.pending", ask_id = "a-2", point = "p.binary", answer = true, case_hash = "sha256:d039f9902822fcdc"},
+  {schema = "veta.pending", ask_id = "a-3", point = "p.choice", answer = "yes", subject = "src/b.py", case_hash = "sha256:5a16c51629b5175a"},
+]
+
+[[step]]
+command = "pending"
+args = ["p.choice"]
+exit = 0
+expect = [
+  {schema = "veta.pending", ask_id = "a-3", point = "p.choice", answer = "yes", subject = "src/b.py", case_hash = "sha256:5a16c51629b5175a"},
+]
+
+[[step]]
+command = "outcome"
+stdin = [
+  '{"schema":"veta.outcome","ask_id":"a-2","label":true,"source":"delegate"}',
+  '{"schema":"veta.outcome","ask_id":"a-3","label":"yes","source":"verifier"}',
+]
+exit = 0
+expect = []
+
+[[step]]
+command = "pending"
+exit = 0
+expect = []
+
+[[step]]
+command = "pending"
+args = ["p.binary"]
+exit = 0
+expect = []

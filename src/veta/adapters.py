@@ -8,9 +8,13 @@ import copy
 import http.client
 import os
 import signal
+import socket
 import subprocess
+import threading
+import time
 import urllib.error
 import urllib.request
+from functools import partial
 
 from .canonical import canonical_json
 from .config import resolve_command
@@ -18,6 +22,7 @@ from .contract import PREFIX, parse_json
 from .rules import value_fits_type
 
 REDACTED = "[redacted]"
+SHADOW_LIMIT = "shadow time limit"
 
 
 class Deferral(Exception):
@@ -28,6 +33,13 @@ class Deferral(Exception):
         self.started = started
         self.prompt = prompt
         super().__init__(reason)
+
+
+def call_timeout(own_s, limit_s):
+    """(seconds, the reason when they run out): the smaller of the call's own timeout and the time left."""
+    if limit_s is not None and limit_s < own_s:
+        return limit_s, SHADOW_LIMIT
+    return own_s, "timeout"
 
 
 def _is_number(value):
@@ -98,8 +110,9 @@ def _kill_group(proc):
     proc.communicate()
 
 
-def run_process(command, line, timeout_s):
+def run_process(command, line, timeout_s, limit_s=None):
     """Run `command` with `line` on stdin; return its stdout text. Raises Deferral."""
+    seconds, out_of_time = call_timeout(timeout_s, limit_s)
     try:
         proc = subprocess.Popen(
             command,
@@ -111,10 +124,10 @@ def run_process(command, line, timeout_s):
     except OSError as exc:
         raise Deferral("cannot start process") from exc
     try:
-        out, _ = proc.communicate((line + "\n").encode("utf-8"), timeout=timeout_s)
+        out, _ = proc.communicate((line + "\n").encode("utf-8"), timeout=seconds)
     except subprocess.TimeoutExpired:
         _kill_group(proc)
-        raise Deferral("timeout") from None
+        raise Deferral(out_of_time) from None
     if proc.returncode != 0:
         raise Deferral(f"exit code {proc.returncode}")
     return out.decode("utf-8", errors="replace")
@@ -125,8 +138,8 @@ class ProcessCaller:
         self.command = resolve_command(base, model["command"])
         self.timeout_s = model.get("timeout_s", 10)
 
-    def call(self, ask, point_id, point):
-        out = run_process(self.command, canonical_json(ask), self.timeout_s)
+    def call(self, ask, point_id, point, limit_s=None):
+        out = run_process(self.command, canonical_json(ask), self.timeout_s, limit_s)
         return parse_answer(_loads(out), point["answer"])
 
 
@@ -136,31 +149,122 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _Deadline:
+    """Bounds a whole exchange: urllib's timeout bounds only each socket operation.
+
+    When the time is up the sockets are shut down, which ends a read that a trickling server keeps alive.
+    Name resolution is outside its reach.
+    """
+
+    def __init__(self, seconds):
+        self.end = time.monotonic() + seconds
+        self.sockets = []
+        self.timer = threading.Timer(seconds, self._cut)
+        self.timer.daemon = True
+
+    def __enter__(self):
+        self.timer.start()
+        return self
+
+    def __exit__(self, *exc_info):
+        self.timer.cancel()
+
+    def expired(self):
+        return time.monotonic() >= self.end
+
+    def watch(self, sock):
+        self.sockets.append(sock)
+        if self.expired():
+            self._cut()
+
+    def _cut(self):
+        for sock in list(self.sockets):
+            try:
+                # The plain socket's shutdown: the TLS one also drops state the reading thread is using.
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+            except OSError:
+                pass  # already closed
+
+
+class _Connection(http.client.HTTPConnection):
+    def __init__(self, deadline, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.deadline = deadline
+
+    def connect(self):
+        super().connect()
+        self.deadline.watch(self.sock)
+
+
+class _TlsConnection(http.client.HTTPSConnection):
+    def __init__(self, deadline, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.deadline = deadline
+
+    def connect(self):
+        super().connect()
+        self.deadline.watch(self.sock)
+
+
+class _Handler(urllib.request.HTTPHandler):
+    def __init__(self, deadline):
+        super().__init__()
+        self.deadline = deadline
+
+    def do_open(self, http_class, req, **kwargs):
+        return super().do_open(partial(_Connection, self.deadline), req, **kwargs)
+
+
+class _TlsHandler(urllib.request.HTTPSHandler):
+    def __init__(self, deadline):
+        super().__init__()
+        self.deadline = deadline
+
+    def do_open(self, http_class, req, **kwargs):
+        return super().do_open(partial(_TlsConnection, self.deadline), req, **kwargs)
+
+
+def _read_body(response, deadline):
+    chunks = []
+    while chunk := response.read1(65536):
+        chunks.append(chunk)
+        if deadline.expired():
+            break
+    # read1 ends quietly on a connection cut short, where read raises.
+    if response.length and not deadline.expired():
+        raise http.client.IncompleteRead(b"".join(chunks), response.length)
+    return b"".join(chunks)
+
+
 class HttpCaller:
     def __init__(self, model):
         self.url = model["url"]
         self.timeout_s = model.get("timeout_s", 10)
         self.api_key_env = model.get("api_key_env")
 
-    def _post(self, body, headers):
-        request = urllib.request.Request(self.url, data=body, headers=headers, method="POST")
-        try:
-            with urllib.request.build_opener(_NoRedirect).open(request, timeout=self.timeout_s) as response:
-                if not 200 <= response.status < 300:
-                    raise Deferral(f"HTTP {response.status}")
-                return response.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            raise Deferral(f"HTTP {exc.code}") from None
-        except TimeoutError:
-            raise Deferral("timeout") from None
-        except urllib.error.URLError as exc:
-            # A connect timeout arrives wrapped in URLError.
-            raise Deferral("timeout" if isinstance(exc.reason, TimeoutError) else "connection failed") from None
-        except (OSError, ValueError, http.client.HTTPException):
-            # ValueError: http.client refuses a header value; its message would quote the secret.
-            raise Deferral("connection failed") from None
+    def _post(self, body, headers, limit_s):
+        seconds, out_of_time = call_timeout(self.timeout_s, limit_s)
+        with _Deadline(seconds) as deadline:
+            try:
+                request = urllib.request.Request(self.url, data=body, headers=headers, method="POST")
+                opener = urllib.request.build_opener(_NoRedirect, _Handler(deadline), _TlsHandler(deadline))
+                with opener.open(request, timeout=seconds) as response:
+                    if not 200 <= response.status < 300:
+                        raise Deferral(f"HTTP {response.status}")
+                    data = _read_body(response, deadline)
+            except urllib.error.HTTPError as exc:
+                raise Deferral(f"HTTP {exc.code}") from None
+            except (OSError, ValueError, http.client.HTTPException) as exc:
+                # ValueError: http.client refuses a header value; its message would quote the secret.
+                # A connect timeout arrives wrapped in URLError.
+                timed_out = isinstance(getattr(exc, "reason", exc), TimeoutError)
+                reason = out_of_time if timed_out or deadline.expired() else "connection failed"
+                raise Deferral(reason) from None
+            if deadline.expired():
+                raise Deferral(out_of_time)
+        return data.decode("utf-8", errors="replace")
 
-    def call(self, ask, point_id, point):
+    def call(self, ask, point_id, point, limit_s=None):
         headers = {"Content-Type": "application/json"}
         secret = None
         if self.api_key_env:
@@ -168,7 +272,7 @@ class HttpCaller:
             if not secret:
                 raise Deferral(f"missing secret {self.api_key_env}", started=False)
             headers["Authorization"] = f"Bearer {secret}"
-        text = self._post(canonical_json(ask).encode("utf-8"), headers)
+        text = self._post(canonical_json(ask).encode("utf-8"), headers, limit_s)
         result = parse_answer(_loads(text), point["answer"])
         if secret and "explain" in result:
             result["explain"] = result["explain"].replace(secret, REDACTED)
@@ -179,7 +283,8 @@ class LibraryCaller:
     def __init__(self, obj):
         self.obj = obj
 
-    def call(self, ask, point_id, point):
+    def call(self, ask, point_id, point, limit_s=None):
+        """The object runs in the host's process and is not cut off."""
         try:
             payload = self.obj.ask(copy.deepcopy(ask))
         except Exception as exc:
@@ -194,8 +299,9 @@ class ProcessLauncher:
         self.command = resolve_command(base, table["command"])
         self.timeout_s = table.get("timeout_s", 30)
 
-    def __call__(self, target, prompt):
-        out = run_process(self.command, canonical_json({"target": target, "prompt": prompt}), self.timeout_s)
+    def __call__(self, target, prompt, limit_s=None):
+        line = canonical_json({"target": target, "prompt": prompt})
+        out = run_process(self.command, line, self.timeout_s, limit_s)
         try:
             payload = parse_json(out.strip())
         except ValueError:

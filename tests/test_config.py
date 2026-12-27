@@ -164,3 +164,41 @@ def test_adapter_registry_checked(make_config):
         Engine(make_config(point_config("", [], head='\n[launcher]\ncommand = "sh"\n'), folder="m"))
     # any kind may run on the library adapter
     Engine(make_config(point_config('[models."m"]\nkind = "embedding"\nadapter = "library"\n', ["m"]), folder="n"), adapters={"m": object()})
+
+
+def test_undeclared_field_refused_at_load(make_config):
+    knn = '[models."k"]\nkind = "knn-lexical"\n'
+    head = 'schema = "veta.config"\n\n[stores]\nlocal = "r"\n\n'
+
+    def refused(reads, rule, folder, deciders="[]"):
+        text = (
+            f'{head}{knn}\n[point."p.one"]\nanswer = {{type = "choice", values = ["yes", "no"]}}\n'
+            f"reads = {reads}\nrule = {rule}\ndeciders = {deciders}\n"
+        )
+        with pytest.raises(VetaError) as excinfo:
+            Engine(make_config(text, folder=folder))
+        return excinfo.value.message["error"]
+
+    constant = '{kind = "constant", value = "no"}'
+    match = '{kind = "match", fact = "c", equals = "x", then = "yes", else = "no"}'
+    table = '{kind = "table", fact = "c", map = {x = "yes"}, default = "no"}'
+    threshold = '{kind = "threshold", fact = "n", above = 1, then = "yes", else = "no"}'
+    facts = "point 'p.one': rule needs 'facts', which reads does not declare"
+    assert refused('["text"]', match, "match") == facts
+    assert refused('["text", "features"]', table, "table") == facts
+    assert refused('["text"]', threshold, "threshold") == (
+        "point 'p.one': rule needs 'features' or 'facts', which reads does not declare"
+    )
+    assert refused('["facts"]', constant, "knn", '["k"]') == (
+        "point 'p.one': decider 'k' needs 'text', which reads does not declare"
+    )
+
+
+def test_shadow_time_must_be_positive(make_config):
+    for i, value in enumerate(["0", "-1", "true", '"10"', "inf"]):
+        with pytest.raises(VetaError) as excinfo:
+            Engine(make_config(CHOICE_CONFIG + f"\n[shadow]\ntime_s = {value}\n", folder=f"bad{i}"))
+        assert excinfo.value.message["error"] == "[shadow]: time_s must be a positive number"
+    assert Engine(make_config(CHOICE_CONFIG, folder="default")).config.shadow_time_s == 10
+    given = CHOICE_CONFIG + "\n[shadow]\ntime_s = 0.5\n"
+    assert Engine(make_config(given, folder="given")).config.shadow_time_s == 0.5

@@ -1,0 +1,94 @@
+# R16.2 — one material across the two CLIs: a session's budget counted by one holds in the other, a repeated
+# ask_id is refused across them, and the asks of one are pending in the other.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[budget]
+calls = 2
+
+[models."ext:r"]
+kind = "external"
+adapter = "process"
+command = ["./yes.sh"]
+remote = true
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:r"]
+champion = "ext:r"
+'''
+
+[files]
+"yes.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.answer","answer":"yes","cost":{"tokens":3}}'
+'''
+
+[[step]]
+command = "ask"
+cli = "A"
+stdin = ['{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"one"},"session":"s1","subject":"src/a.py"}']
+expect = [{schema = "veta.answer", ask_id = "a-1", answer = "yes"}]
+
+[[step]]
+command = "ask"
+cli = "B"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.t","case":{"text":"two"},"session":"s1","artifact":"rep-2"}',
+  '{"schema":"veta.ask","ask_id":"a-3","point":"p.t","case":{"text":"two"},"session":"s1"}',
+]
+expect = [
+  {schema = "veta.answer", ask_id = "a-2", answer = "yes"},
+  {schema = "veta.answer", ask_id = "a-3", answer = "no", deciders = [{decider = "rule"}, {model = "ext:r", status = "skipped", reason = "over budget"}]},
+]
+
+[[step]]
+command = "ask"
+cli = "A"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-4","point":"p.t","case":{"text":"one"},"session":"s1"}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.t","case":{"text":"one"}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.answer", ask_id = "a-4", answer = "no", deciders = [{decider = "rule"}, {model = "ext:r", status = "skipped", reason = "over budget"}]},
+  {schema = "veta.error", ask_id = "a-2", error = "repeated ask_id: a-2"},
+]
+
+[[step]]
+command = "ask"
+cli = "B"
+stdin = ['{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"one"}}']
+exit = 2
+expect = [{schema = "veta.error", ask_id = "a-1", error = "repeated ask_id: a-1"}]
+
+[[step]]
+command = "pending"
+cli = "B"
+expect = [
+  {schema = "veta.pending", ask_id = "a-1", subject = "src/a.py", answer = "yes", case_hash = "sha256:5a16c51629b5175a"},
+  {schema = "veta.pending", ask_id = "a-2", artifact = "rep-2", answer = "yes", case_hash = "sha256:d039f9902822fcdc"},
+  {schema = "veta.pending", ask_id = "a-3", answer = "no"},
+  {schema = "veta.pending", ask_id = "a-4", answer = "no"},
+]
+
+[[step]]
+command = "outcome"
+cli = "B"
+stdin = [
+  '{"schema":"veta.outcome","ask_id":"a-1","label":"yes","source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-4","label":"no","source":"gate"}',
+]
+expect = []
+
+[[step]]
+command = "pending"
+cli = "A"
+args = ["p.t"]
+expect = [{ask_id = "a-2"}, {ask_id = "a-3"}]

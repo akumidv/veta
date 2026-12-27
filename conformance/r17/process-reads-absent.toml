@@ -1,0 +1,55 @@
+# R17 — with reads absent the decider receives text, features and facts, and still no other case key, artifact,
+# subject or session. A declared or default field the case lacks is simply absent.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."ext:m"]
+kind = "external"
+adapter = "process"
+command = ["./echo.sh"]
+
+[point."p.all"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:m"]
+champion = "ext:m"
+
+[point."p.two"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:m"]
+champion = "ext:m"
+reads = ["text", "facts"]
+'''
+
+[files]
+"echo.sh" = '''
+#!/bin/sh
+input=$(cat)
+answer=no
+case "$input" in
+  *LEAK*) ;;
+  *'"point":"p.two"'*)
+    case "$input" in
+      *'"case":{"text":"T-TEXT"}'*) answer=yes ;;
+    esac ;;
+  *'"case":{"facts":{"k":"T-FACT"},"features":{"f":"T-FEAT"},"text":"T-TEXT"}'*) answer=yes ;;
+esac
+printf '{"schema":"veta.answer","answer":"%s"}\n' "$answer"
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.all","case":{"text":"T-TEXT","features":{"f":"T-FEAT"},"facts":{"k":"T-FACT"},"other":"LEAKOTHER"},"artifact":"LEAKARTIFACT","subject":"LEAKSUBJECT","session":"LEAKSESSION"}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.two","case":{"text":"T-TEXT","features":{"f":"LEAKFEAT"}}}',
+]
+exit = 0
+expect = [
+  {ask_id = "a-1", answer = "yes"},
+  {ask_id = "a-2", answer = "yes"},
+]

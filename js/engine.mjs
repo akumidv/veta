@@ -7,12 +7,14 @@ import { performance } from "node:perf_hooks";
 import { Deferral, callHttp, callLauncherCommand, callLibrary, callProcess, launcherResult } from "./adapters.mjs";
 import { Breaker } from "./breaker.mjs";
 import { contentHash } from "./canonical.mjs";
-import { adapterOf, breakerOf, isRemote, loadConfig } from "./config.mjs";
+import { CASE_FIELDS, adapterOf, breakerOf, isRemote, loadConfig, readsOf, timeoutOf } from "./config.mjs";
 import { PREFIX, VetaError, error, kindError } from "./contract.mjs";
-import { appendLine, now } from "./journal.mjs";
+import { appendLine, now, readLines, scanLines } from "./journal.mjs";
 import * as knn from "./knn.mjs";
 import { PROMPT_VERSION, buildPrompt, parseAnswerValue } from "./llm.mjs";
+import { withLock } from "./lock.mjs";
 import * as rules from "./rules.mjs";
+import { Sessions } from "./sessions.mjs";
 import { loadSchema, validate } from "./validate.mjs";
 
 function ms(since) {
@@ -39,6 +41,38 @@ function overBudget(limits, calls, tokens) {
   );
 }
 
+const SHADOW_LIMIT = "shadow time limit";
+
+/** The case a decider may see: the fields the point reads that the ask's case has. */
+function reducedCase(case_, reads) {
+  return Object.fromEntries(
+    CASE_FIELDS.filter((key) => reads.includes(key) && Object.hasOwn(case_, key)).map((key) => [key, case_[key]])
+  );
+}
+
+/** The challengers the shadow limit bounds: the champion and `builtin` deciders are exempt. */
+function inShadow(call) {
+  return !call.isChampion && adapterOf(call.model) !== "builtin";
+}
+
+/** The smaller of the call's own timeout and the shadow time left, with the reason it defers by. */
+function limitOf(call, ownS) {
+  if (inShadow(call)) {
+    const leftS = Math.max(0, call.shadow.deadline - performance.now()) / 1000;
+    if (leftS < ownS) return { seconds: leftS, reason: SHADOW_LIMIT };
+  }
+  return { seconds: ownS, reason: "timeout" };
+}
+
+/** Whether `label` can label an answer of the type; a probability also takes the event itself. */
+function labelFits(label, answerType) {
+  return rules.valueFitsType(label, answerType) || (answerType.type === "probability" && typeof label === "boolean");
+}
+
+function valueFits(value, answerType) {
+  return (answerType.type === "number" || answerType.type === "probability") && rules.valueFitsType(value, answerType);
+}
+
 export class Engine {
   constructor(configPath, { adapters = null, launcher = null, clock = null } = {}) {
     this.config = loadConfig(configPath);
@@ -46,6 +80,7 @@ export class Engine {
     this.launcher = launcher;
     this.clock = clock ?? (() => Date.now() / 1000);
     this.breaker = new Breaker(this.config.local, this.clock);
+    this.sessions = new Sessions(this.config.local, this.clock);
     this.sessionCalls = 0;
     this.sessionTokens = 0;
     this._stateHashes = new Map();
@@ -85,7 +120,8 @@ export class Engine {
     return this._stateHashes.get(pointId);
   }
 
-  async _launch(modelId, model, prompt) {
+  async _launch(call, prompt) {
+    const { modelId, model } = call;
     let raw;
     if (this.launcher !== null) {
       try {
@@ -94,7 +130,9 @@ export class Engine {
         throw new Deferral(`launcher error: ${exc?.message ?? exc}`);
       }
     } else {
-      raw = await callLauncherCommand(this.config.launcher, this.config.base, model.target ?? modelId, prompt);
+      const { launcher, base } = this.config;
+      const limit = limitOf(call, timeoutOf(launcher, "launcher"));
+      raw = await callLauncherCommand(launcher, base, model.target ?? modelId, prompt, limit);
     }
     return launcherResult(raw);
   }
@@ -107,7 +145,10 @@ export class Engine {
       const cases = knn.loadCases(this.config.local, pointId);
       return knn.answer(cases, ask.case.text ?? "", model.k ?? 5);
     }
-    if (adapter === "process") return callProcess(model, this.config.base, ask, answerType);
+    if (adapter === "process") {
+      const limit = limitOf(call, timeoutOf(model, "process"));
+      return callProcess(model, this.config.base, ask, answerType, limit);
+    }
     if (adapter === "library") return callLibrary(this.adapters[modelId], ask, answerType);
     if (adapter === "http") {
       let secret = null;
@@ -116,7 +157,7 @@ export class Engine {
         if (!secret) throw new Deferral(`missing secret ${model.api_key_env}`);
       }
       this._charge(call);
-      const result = await callHttp(model, ask, answerType, secret);
+      const result = await callHttp(model, ask, answerType, secret, limitOf(call, timeoutOf(model, "http")));
       if (secret !== null && typeof result.explain === "string") {
         result.explain = result.explain.split(secret).join("[redacted]");
       }
@@ -126,7 +167,7 @@ export class Engine {
     const prompt = buildPrompt(pointId, point, ask.case);
     context.prompt = contentHash(prompt);
     this._charge(call);
-    const { text, tokens } = await this._launch(modelId, model, prompt);
+    const { text, tokens } = await this._launch(call, prompt);
     const answer = parseAnswerValue(text, answerType);
     if (answer === undefined) throw new Deferral("unparsable");
     return tokens === undefined ? { status: "ok", answer } : { status: "ok", answer, tokens };
@@ -137,12 +178,14 @@ export class Engine {
     if (call.charged || !isRemote(call.model)) return;
     call.charged = true;
     call.budget.calls += 1;
-    this.sessionCalls += 1;
+    // a stored session was counted before the call, in _skip
+    if (call.session === null) this.sessionCalls += 1;
   }
 
   _addTokens(call, tokens) {
     call.budget.tokens += tokens;
-    this.sessionTokens += tokens;
+    if (call.session === null) this.sessionTokens += tokens;
+    else this.sessions.addTokens(call.session, tokens, call.givenId);
   }
 
   _skip(call) {
@@ -150,29 +193,79 @@ export class Engine {
     const remote = isRemote(model);
     const adapter = adapterOf(model);
     if (remote && !isChampion && !sampled(askId, modelId, point.sampling?.remote ?? 0)) return "sampling";
+    if (inShadow(call) && performance.now() >= call.shadow.deadline) return SHADOW_LIMIT;
     if (adapter !== "builtin" && this.breaker.isOpen(modelId, breakerOf(model))) return "circuit open";
     if (remote) {
       if (overBudget(call.askLimits, budget.calls, budget.tokens)) return "over budget";
-      if (overBudget(this.config.budget, this.sessionCalls, this.sessionTokens)) return "over budget";
+      const exhausted = (calls, tokens) => overBudget(this.config.budget, calls, tokens);
+      if (call.session === null) {
+        if (exhausted(this.sessionCalls, this.sessionTokens)) return "over budget";
+      } else if (!this.sessions.reserve(call.session, exhausted, call.givenId)) {
+        return "over budget";
+      }
     }
     return null;
   }
 
   async _runModel(call) {
-    const { model, modelId } = call;
     const skipped = this._skip(call);
     if (skipped !== null) return { status: "skipped", reason: skipped };
+    const result = await this._attempt(call);
+    if (isRemote(call.model)) {
+      // a reserved call that did not start (a missing secret) is given back
+      if (call.session !== null && !call.charged) this.sessions.giveBack(call.session, call.givenId);
+      if (result.tokens !== undefined) this._addTokens(call, result.tokens);
+    }
+    return result;
+  }
+
+  async _attempt(call) {
+    const { model, modelId } = call;
     const adapter = adapterOf(model);
     try {
       // remote adapters charge inside _callAdapter, after the secret is resolved
       if (adapter === "library" || adapter === "process" || adapter === "builtin") this._charge(call);
       const result = await this._callAdapter(call);
       if (adapter !== "builtin") this.breaker.recordSuccess(modelId);
-      if (result.tokens !== undefined && isRemote(model)) this._addTokens(call, result.tokens);
       return result;
     } catch (exc) {
       if (adapter !== "builtin") this.breaker.recordFailure(modelId, breakerOf(model));
-      return { status: "deferred", reason: exc instanceof Deferral ? exc.reason : `error: ${exc?.constructor?.name ?? "Error"}` };
+      const reason = exc instanceof Deferral ? exc.reason : `error: ${exc?.constructor?.name ?? "Error"}`;
+      // the limit is spent, whatever the timer's rounding left of it
+      if (reason === SHADOW_LIMIT) call.shadow.deadline = -Infinity;
+      return { status: "deferred", reason };
+    }
+  }
+
+  _refuseRepeated(askId) {
+    if (this._journalled(askId).length) {
+      throw new VetaError(error(`repeated ask_id: ${askId}`, askId));
+    }
+  }
+
+  /** The journal lines with the id. */
+  _journalled(askId) {
+    try {
+      return scanLines(path.join(this.config.local, "journal.jsonl")).filter((row) => row.ask_id === askId);
+    } catch (exc) {
+      throw new VetaError(error(`cannot read journal: ${exc.message}`, askId));
+    }
+  }
+
+  /** Append to a store under the lock, after `check` has passed in the same hold. */
+  _append(name, line, askId, check = () => {}) {
+    try {
+      withLock(
+        this.config.local,
+        () => {
+          check();
+          appendLine(path.join(this.config.local, `${name}.jsonl`), line);
+        },
+        { askId }
+      );
+    } catch (exc) {
+      if (exc instanceof VetaError) throw exc;
+      throw new VetaError(error(`cannot write ${name}: ${exc.message}`, askId));
     }
   }
 
@@ -185,11 +278,19 @@ export class Engine {
     const errs = validate(ask, loadSchema("ask"));
     if (errs.length) throw new VetaError(error("invalid veta.ask: " + errs.join("; "), askId));
     const pointId = ask.point;
+    if (!Object.hasOwn(this.config.points, pointId)) throw new VetaError(error(`unknown point: ${pointId}`, askId));
     const point = this.config.points[pointId];
-    if (point === undefined) throw new VetaError(error(`unknown point: ${pointId}`, askId));
+    // only an id the host gave is checked; the same check runs again as the line is written
+    if (askId !== null) this._refuseRepeated(askId);
     const finalId = askId ?? "a-" + randomBytes(6).toString("hex");
-    const case_ = ask.case;
-    const sent = { ...ask, ask_id: finalId };
+    const caseHash = contentHash(ask.case);
+    const case_ = reducedCase(ask.case, readsOf(point));
+    const sent = { schema: ask.schema, ask_id: finalId, point: pointId, case: case_ };
+    if (Object.hasOwn(ask, "want")) sent.want = ask.want;
+    const limited = this.config.budget.calls !== undefined || this.config.budget.tokens !== undefined;
+    const session = Object.hasOwn(ask, "session") && limited ? ask.session : null;
+    // the clock of the shadow limit starts at the first challenger, after the champion's call
+    const shadow = { deadline: null };
 
     let started = performance.now();
     const ruleAnswer = rules.evaluate(point.rule, case_);
@@ -205,6 +306,7 @@ export class Engine {
     for (const modelId of order) {
       const model = this.config.models[modelId];
       started = performance.now();
+      if (modelId !== champion) shadow.deadline ??= started + this.config.shadow.time_s * 1000;
       const call = {
         pointId,
         point,
@@ -217,6 +319,9 @@ export class Engine {
         budget,
         context: {},
         charged: false,
+        givenId: askId,
+        session,
+        shadow,
       };
       const result = await this._runModel(call);
       const entry = { decider: model.kind, model: modelId, status: result.status };
@@ -271,22 +376,33 @@ export class Engine {
       point: pointId,
       time: now(),
       state_hash: this._stateHash(pointId),
-      case_hash: contentHash(case_),
+      case_hash: caseHash,
       answer,
       answered_by: answeredBy,
       champion,
       deciders,
     };
     if (Object.hasOwn(ask, "artifact")) line.artifact = ask.artifact;
+    if (Object.hasOwn(ask, "subject")) line.subject = ask.subject;
     if (confidence !== null) line.confidence = confidence;
     if (interval !== null) line.interval = interval;
-    try {
-      appendLine(path.join(this.config.local, "journal.jsonl"), line);
-    } catch (exc) {
-      if (exc instanceof VetaError) throw exc;
-      throw new VetaError(error(`cannot write journal: ${exc.message}`, finalId));
-    }
+    this._append("journal", line, askId, () => {
+      if (askId !== null) this._refuseRepeated(askId);
+    });
     return response;
+  }
+
+  /** Refuse a label or a value that does not fit the type of the journalled ask's point. */
+  _checkLabel(outcome) {
+    const askId = outcome.ask_id;
+    const line = this._journalled(askId).at(-1);
+    if (line === undefined || !Object.hasOwn(this.config.points, line.point)) return;
+    const answerType = this.config.points[line.point].answer;
+    for (const [field, fits] of [["label", labelFits], ["value", valueFits]]) {
+      if (Object.hasOwn(outcome, field) && !fits(outcome[field], answerType)) {
+        throw new VetaError(error(`${field} does not fit type ${answerType.type}`, askId));
+      }
+    }
   }
 
   outcome(outcome) {
@@ -297,12 +413,27 @@ export class Engine {
     }
     const errs = validate(outcome, loadSchema("outcome"));
     if (errs.length) throw new VetaError(error("invalid veta.outcome: " + errs.join("; "), askId));
-    const line = { ...outcome, time: now() };
-    try {
-      appendLine(path.join(this.config.local, "outcomes.jsonl"), line);
-    } catch (exc) {
-      if (exc instanceof VetaError) throw exc;
-      throw new VetaError(error(`cannot write outcomes: ${exc.message}`, askId));
+    this._checkLabel(outcome);
+    this._append("outcomes", { ...outcome, time: now() }, askId);
+  }
+
+  /** The journalled asks with no outcome of any source, in the journal's order. */
+  pending(point = null) {
+    if (point !== null && !Object.hasOwn(this.config.points, point)) {
+      throw new VetaError(error(`unknown point: ${point}`));
     }
+    const journal = readLines(path.join(this.config.local, "journal.jsonl"));
+    const labelled = new Set(readLines(path.join(this.config.local, "outcomes.jsonl")).map((row) => row?.ask_id));
+    return journal
+      .filter((row) => isObject(row) && !labelled.has(row.ask_id) && (point === null || row.point === point))
+      .map((row) => {
+        const item = { schema: `${PREFIX}.pending`, ask_id: row.ask_id, point: row.point };
+        for (const key of ["artifact", "subject"]) {
+          if (Object.hasOwn(row, key)) item[key] = row[key];
+        }
+        item.answer = row.answer;
+        item.case_hash = row.case_hash;
+        return item;
+      });
   }
 }

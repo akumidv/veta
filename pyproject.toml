@@ -34,5 +34,16 @@ akmon = { path = "../../akmon", editable = true }
 [project.scripts]
 veta = "veta.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+# The schemas are shared with the node package and live once, in schemas/; the wheel carries them inside
+# the Python package as veta/schemas, where src/veta/validate.py looks first.
+packages = ["veta", "veta.schemas"]
+package-dir = { "veta" = "src/veta", "veta.schemas" = "schemas" }
+
+[tool.setuptools.package-data]
+"veta.schemas" = ["*.json"]
+
+[tool.pytest.ini_options]
+# `install` builds and installs the package, which needs the build backend: run it with `-m install`.
+addopts = "-m 'not install'"
+markers = ["install: builds and installs the package (needs uv and its cache or a network)"]

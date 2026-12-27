@@ -1,0 +1,27 @@
+# R1 — the journal keeps the ask's subject (and artifact); the session is never journaled. An ask without a
+# subject journals none. No [budget], so no session is stored either.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-1","point":"p.choice","case":{},"session":"SESSION-NAME-1"}']
+forbid_text = ["subject", "SESSION-NAME-1", "\"session\""]
+expect = [{schema = "veta.answer", ask_id = "a-1", answer = "yes"}]
+expect_journal = [{ask_id = "a-1"}]
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-2","point":"p.choice","case":{},"session":"SESSION-NAME-2","subject":"src/a.py","artifact":"report-7"}']
+forbid_text = ["SESSION-NAME", "\"session\""]
+expect = [{schema = "veta.answer", ask_id = "a-2", answer = "yes"}]
+expect_journal = [{ask_id = "a-1"}, {ask_id = "a-2", subject = "src/a.py", artifact = "report-7"}]

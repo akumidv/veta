@@ -35,8 +35,20 @@ function signalNumber(signal) {
   return signal === null ? 1 : (os.constants.signals[signal] ?? 1);
 }
 
+// The longest delay a timer takes; a longer one would fire at once.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+function timerMs(seconds) {
+  return Math.min(MAX_TIMER_MS, Math.ceil(seconds * 1000));
+}
+
+/** A call's limit: `seconds`, and the reason of the deferral when they run out. */
+function ownLimit(seconds) {
+  return { seconds, reason: "timeout" };
+}
+
 /** Run a command: write `input` to stdin, return stdout. Raises Deferral. */
-export function runCommand(command, base, input, timeoutS) {
+export function runCommand(command, base, input, limit) {
   const [program, ...args] = resolveCommand(command, base);
   return new Promise((resolve, reject) => {
     let child;
@@ -61,8 +73,8 @@ export function runCommand(command, base, input, timeoutS) {
         child.kill("SIGKILL");
       }
       child.stdout.destroy();
-      finish(reject, new Deferral("timeout"));
-    }, timeoutS * 1000);
+      finish(reject, new Deferral(limit.reason));
+    }, timerMs(limit.seconds));
     child.on("error", () => finish(reject, new Deferral("cannot start process")));
     child.stdin.on("error", () => {});
     child.stdout.on("data", (chunk) => chunks.push(chunk));
@@ -116,22 +128,26 @@ function parseAnswerText(text) {
 }
 
 /** `process`: the ask on stdin, one veta.answer on stdout. */
-export async function callProcess(model, base, ask, answerType) {
-  const output = await runCommand(model.command, base, canonicalJson(ask), timeoutOf(model, "process"));
+export async function callProcess(model, base, ask, answerType, limit = ownLimit(timeoutOf(model, "process"))) {
+  const output = await runCommand(model.command, base, canonicalJson(ask), limit);
   return interpretAnswer(parseAnswerText(output), answerType);
 }
 
-/** `http`: POST the ask, the response body is a veta.answer. `secret` is the bearer value or null. */
-export async function callHttp(model, ask, answerType, secret) {
+/**
+ * `http`: POST the ask, the response body is a veta.answer. `secret` is the bearer value or null.
+ * The limit covers the whole exchange, the body included.
+ */
+export async function callHttp(model, ask, answerType, secret, limit = ownLimit(timeoutOf(model, "http"))) {
   const headers = { "Content-Type": "application/json" };
   if (secret !== null) headers.Authorization = `Bearer ${secret}`;
+  const signal = AbortSignal.timeout(timerMs(limit.seconds));
   let text;
   try {
     const response = await fetch(model.url, {
       method: "POST",
       headers,
       body: canonicalJson(ask),
-      signal: AbortSignal.timeout(timeoutOf(model, "http") * 1000),
+      signal,
     });
     if (!response.ok) {
       await response.body?.cancel();
@@ -140,7 +156,7 @@ export async function callHttp(model, ask, answerType, secret) {
     text = await response.text();
   } catch (exc) {
     if (exc instanceof Deferral) throw exc;
-    throw new Deferral(exc?.name === "TimeoutError" ? "timeout" : "connection failed");
+    throw new Deferral(signal.aborted ? limit.reason : "connection failed");
   }
   return interpretAnswer(parseAnswerText(text), answerType);
 }
@@ -157,13 +173,14 @@ export async function callLibrary(adapter, ask, answerType) {
 }
 
 /** The `[launcher] command` variant: {target, prompt} on stdin, text or {text, tokens} on stdout. */
-export async function callLauncherCommand(launcher, base, target, prompt) {
-  const output = await runCommand(
-    launcher.command,
-    base,
-    canonicalJson({ target, prompt }),
-    launcher.timeout_s ?? 30
-  );
+export async function callLauncherCommand(
+  launcher,
+  base,
+  target,
+  prompt,
+  limit = ownLimit(timeoutOf(launcher, "launcher"))
+) {
+  const output = await runCommand(launcher.command, base, canonicalJson({ target, prompt }), limit);
   try {
     const parsed = parseJson(output.trim());
     if (isObject(parsed) && typeof parsed.text === "string") return parsed;

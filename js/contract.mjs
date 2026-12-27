@@ -3,7 +3,7 @@
 export const PREFIX = "veta";
 
 export const KNOWN_KINDS = new Set(
-  ["ask", "answer", "outcome", "error", "journal"].map((kind) => `${PREFIX}.${kind}`)
+  ["ask", "answer", "outcome", "error", "journal", "pending"].map((kind) => `${PREFIX}.${kind}`)
 );
 
 export class VetaError extends Error {

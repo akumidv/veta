@@ -10,6 +10,7 @@ KNOWN_KINDS = {
     f"{PREFIX}.outcome",
     f"{PREFIX}.error",
     f"{PREFIX}.journal",
+    f"{PREFIX}.pending",
 }
 
 

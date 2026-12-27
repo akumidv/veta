@@ -1,0 +1,62 @@
+# R5 — a challenger's checks are sampling, shadow limit, breaker, budget: once the time is spent, an open
+# breaker reads `shadow time limit` and an unsampled remote still reads `sampling`.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[shadow]
+time_s = 0.4
+
+[models."ext:slow"]
+kind = "external"
+adapter = "process"
+command = ["./sleep.sh"]
+breaker = {failures = 100, pause_s = 60}
+
+[models."ext:bad"]
+kind = "external"
+adapter = "process"
+command = ["./bad.sh"]
+breaker = {failures = 1, pause_s = 60}
+
+[models."ext:far"]
+kind = "external"
+adapter = "process"
+command = ["./bad.sh"]
+remote = true
+
+[point."p.open"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:bad"]
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:slow", "ext:bad", "ext:far"]
+'''
+
+[files]
+"sleep.sh" = '''
+#!/bin/sh
+exec sleep 5
+'''
+"bad.sh" = '''
+#!/bin/sh
+cat >/dev/null
+exit 1
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.open","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.t","case":{}}',
+]
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "ext:bad", status = "deferred", reason = "exit code 1"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "ext:slow", status = "deferred", reason = "shadow time limit"}, {model = "ext:bad", status = "skipped", reason = "shadow time limit"}, {model = "ext:far", status = "skipped", reason = "sampling"}]},
+]

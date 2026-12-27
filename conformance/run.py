@@ -29,7 +29,7 @@ import tomllib
 from pathlib import Path
 
 GENERATED_ASK_ID = re.compile(r"a-[0-9a-f]{12}")
-STORES = ("journal.jsonl", "outcomes.jsonl", "breaker.json")
+STORES = ("journal.jsonl", "outcomes.jsonl", "breaker.json", "sessions.json")
 MASKED_KEYS = ("time", "cost", "opened_at")
 
 
@@ -73,7 +73,15 @@ def mask(value):
 def read_store(path):
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
+    rows = []
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            rows.append(line)  # a scenario may seed a broken line; keep it comparable as text
+    return rows
 
 
 def make_handler(spec, hits):
@@ -173,7 +181,7 @@ def run_steps(data, cli_argv, route, port):
                 time.sleep(step["sleep_s"])
             env = {**os.environ, **step.get("env", {})}
             proc = subprocess.run(
-                argv + [step["command"], "--config", str(config_path)],
+                argv + [step["command"], *step.get("args", []), "--config", str(config_path)],
                 input="".join(line + "\n" for line in stdin),
                 capture_output=True,
                 text=True,
@@ -193,7 +201,7 @@ def run_steps(data, cli_argv, route, port):
             failures.extend(subset_match(step.get("expect", []), out, f"step {n} stdout"))
             for needle in step.get("forbid_text", []):
                 texts = {"stdout": proc.stdout}
-                for name in ("journal.jsonl", "breaker.json"):
+                for name in ("journal.jsonl", "breaker.json", "sessions.json"):
                     if (local / name).exists():
                         texts[name] = (local / name).read_text(encoding="utf-8")
                 failures.extend(
@@ -235,7 +243,8 @@ def twin_check(scenario, argv_a, argv_b):
         # One material: the same point must hash to the same state under both CLIs.
         states = {}
         for line in snapshot["journal.jsonl"]:
-            states.setdefault(line["point"], set()).add(line["state_hash"])
+            if isinstance(line, dict):
+                states.setdefault(line["point"], set()).add(line["state_hash"])
         for point, hashes in states.items():
             if len(hashes) > 1:
                 failures.append(f"state_hash of '{point}' differs between the twins: {sorted(hashes)}")

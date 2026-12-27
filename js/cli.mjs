@@ -3,28 +3,40 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { canonicalJson } from "./canonical.mjs";
 import { VetaError, error, parseJson } from "./contract.mjs";
 import { Engine } from "./engine.mjs";
 
+const USAGE = "usage: veta {ask,outcome} --config <path>\n       veta pending [<point>] --config <path>\n";
+
+function printRefusal(exc) {
+  if (!(exc instanceof VetaError)) throw exc;
+  console.log(canonicalJson(exc.message));
+  return 2;
+}
+
 export async function main(argv = process.argv.slice(2)) {
-  const command = argv[0];
-  const configIndex = argv.indexOf("--config");
-  const configPath = configIndex >= 0 ? argv[configIndex + 1] : undefined;
-  if ((command !== "ask" && command !== "outcome") || !configPath) {
-    process.stderr.write("usage: veta {ask,outcome} --config <path>\n");
+  const [command, ...rest] = argv;
+  const configIndex = rest.indexOf("--config");
+  const configPath = configIndex >= 0 ? rest[configIndex + 1] : undefined;
+  const positional = rest.filter((_, i) => configIndex < 0 || (i !== configIndex && i !== configIndex + 1));
+  const known = command === "ask" || command === "outcome" || (command === "pending" && positional.length <= 1);
+  if (!known || !configPath) {
+    process.stderr.write(USAGE);
     return 2;
   }
 
   let engine;
   try {
     engine = new Engine(configPath);
+    if (command === "pending") {
+      for (const item of engine.pending(positional[0])) console.log(canonicalJson(item));
+      return 0;
+    }
   } catch (exc) {
-    if (!(exc instanceof VetaError)) throw exc;
-    console.log(canonicalJson(exc.message));
-    return 2;
+    return printRefusal(exc);
   }
 
   let refused = false;
@@ -45,6 +57,7 @@ export async function main(argv = process.argv.slice(2)) {
   return refused ? 2 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+// npm installs the command as a symlink, so the path is resolved before it is compared.
+if (process.argv[1] && fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   process.exit(await main());
 }

@@ -16,6 +16,8 @@
       }
     },
     "artifact": { "type": "string" },
+    "subject": { "type": "string" },
+    "session": { "type": "string" },
     "want": {
       "type": "object",
       "properties": { "explain": { "type": "boolean" } }

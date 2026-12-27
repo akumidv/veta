@@ -1,0 +1,19 @@
+# R17 — a threshold rule needs 'features' or 'facts': reads with neither is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.th"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}
+reads = ["text"]
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","point":"p.th","case":{}}']
+exit = 2
+expect = [{schema = "veta.error", error = "point 'p.th': rule needs 'features' or 'facts', which reads does not declare"}]

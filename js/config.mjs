@@ -22,6 +22,8 @@ const KINDS = {
 };
 const REMOTE_ADAPTERS = new Set(["http", "launcher"]);
 const SECRET_KEYS = new Set(["api_key", "token", "secret", "password"]);
+export const CASE_FIELDS = Object.freeze(["text", "features", "facts"]);
+const DEFAULT_SHADOW_S = 10;
 const DEFAULT_BREAKER = { failures: 3, pause_s: 60 };
 const DEFAULT_TIMEOUT_S = { process: 10, http: 10, launcher: 30 };
 
@@ -155,6 +157,30 @@ function checkLauncher(launcher) {
   return launcher;
 }
 
+function checkShadow(shadow = {}) {
+  const time = isTable(shadow) ? (shadow.time_s ?? DEFAULT_SHADOW_S) : null;
+  if (typeof time !== "number" || !Number.isFinite(time) || time <= 0) {
+    fail("[shadow]: time_s must be a positive number");
+  }
+  return { time_s: time };
+}
+
+/** The case fields a point's deciders receive; without `reads`, all of them. */
+export function readsOf(point) {
+  return point.reads ?? CASE_FIELDS;
+}
+
+function checkRuleReads(pointId, point) {
+  const reads = readsOf(point);
+  const { kind } = point.rule;
+  if ((kind === "match" || kind === "table") && !reads.includes("facts")) {
+    fail(`point '${pointId}': rule needs 'facts', which reads does not declare`);
+  }
+  if (kind === "threshold" && !reads.includes("features") && !reads.includes("facts")) {
+    fail(`point '${pointId}': rule needs 'features' or 'facts', which reads does not declare`);
+  }
+}
+
 function checkPoint(pointId, point, models) {
   const errs = validate(point, loadSchema("point"));
   if (errs.length) throw new VetaError(error(`invalid point '${pointId}': ` + errs.join("; ")));
@@ -170,6 +196,7 @@ function checkPoint(pointId, point, models) {
   } catch (exc) {
     throw new VetaError(error(`point '${pointId}': ${exc.message}`));
   }
+  checkRuleReads(pointId, point);
   const deciders = point.deciders ?? [];
   for (const modelId of deciders) {
     if (!Object.hasOwn(models, modelId)) {
@@ -187,6 +214,9 @@ function checkPoint(pointId, point, models) {
       );
     }
     if (kind === "knn-lexical") {
+      if (!readsOf(point).includes("text")) {
+        fail(`point '${pointId}': decider '${modelId}' needs 'text', which reads does not declare`);
+      }
       const k = model.k ?? 5;
       if (typeof k !== "number" || !Number.isFinite(k) || !Number.isInteger(k) || k < 1) {
         throw new VetaError(error(`model '${modelId}': k must be a positive integer`));
@@ -236,5 +266,6 @@ export function loadConfig(configPath) {
     }
   }
 
-  return { path: filePath, base, local, points, models, launcher, budget: data.budget ?? {} };
+  const shadow = checkShadow(data.shadow);
+  return { path: filePath, base, local, points, models, launcher, shadow, budget: data.budget ?? {} };
 }

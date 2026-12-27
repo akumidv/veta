@@ -1,0 +1,45 @@
+# R1 — the repeat is checked before any decider is called: the refused ask charges nothing, so with two calls
+# in the budget the next ask still reaches the (remote) champion.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[budget]
+calls = 2
+
+[models."ext:r"]
+kind = "external"
+adapter = "process"
+command = ["./yes.sh"]
+remote = true
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:r"]
+champion = "ext:r"
+'''
+
+[files]
+"yes.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.answer","answer":"yes"}'
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.t","case":{"text":"x"}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.answer", ask_id = "a-1", answer = "yes"},
+  {schema = "veta.error", ask_id = "a-1", error = "repeated ask_id: a-1"},
+  {schema = "veta.answer", ask_id = "a-2", answer = "yes"},
+]

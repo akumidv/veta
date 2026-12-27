@@ -1,0 +1,19 @@
+# R17 — a match rule needs 'facts': a reads list without it is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.m"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "match", fact = "kind", equals = "bug", then = "yes", else = "no"}
+reads = ["text", "features"]
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","point":"p.m","case":{}}']
+exit = 2
+expect = [{schema = "veta.error", error = "point 'p.m': rule needs 'facts', which reads does not declare"}]

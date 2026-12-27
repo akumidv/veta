@@ -1,14 +1,16 @@
 """R6 — the journal joins the outcome by ask_id and stores no case."""
 
 import json
+import os
 import re
+import time
 
 import jsonschema
 import pytest
 
-from conftest import REPO, ask
+from conftest import REPO, FakeLibrary, ask, point_config
 from test_engine import CASES, KNN_CONFIG
-from veta import VetaError
+from veta import Engine, VetaError, lock
 from veta.journal import read_lines
 
 
@@ -123,3 +125,112 @@ def test_state_hash_ignores_other_models(make_config, cli):
     code, _ = cli(changed, "ask", [message])
     assert code == 0
     assert read_lines(changed.parent / "r" / "journal.jsonl")[0]["state_hash"] != hashes[0]
+
+def outcome(ask_id, **fields):
+    return {"schema": "veta.outcome", "ask_id": ask_id, "source": "gate", **fields}
+
+
+def test_label_type_checked(make_config, cli):
+    text = """\
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+
+[point."p.number"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 1}
+
+[point."p.probability"]
+answer = {type = "probability"}
+rule = {kind = "constant", value = 0.5}
+
+[point."p.ranking"]
+answer = {type = "ranking", items = ["a", "b"]}
+rule = {kind = "constant", value = ["a", "b"]}
+"""
+    config = make_config(text)
+    engine = Engine(config)
+    for kind in ("choice", "number", "probability", "ranking"):
+        engine.ask(ask(point=f"p.{kind}", ask_id=kind))
+    outcomes = config.parent / "r" / "outcomes.jsonl"
+    refused = [
+        (outcome("choice", label=True), "label does not fit type choice"),
+        (outcome("choice", label="yes", value=1), "value does not fit type choice"),
+        (outcome("number", label="yes"), "label does not fit type number"),
+        (outcome("probability", label=2), "label does not fit type probability"),
+        (outcome("probability", value=1.5), "value does not fit type probability"),
+        (outcome("ranking", label=["a"]), "label does not fit type ranking"),
+    ]
+    for message, reason in refused:
+        with pytest.raises(VetaError) as excinfo:
+            engine.outcome(message)
+        assert excinfo.value.message == {"schema": "veta.error", "error": reason, "ask_id": message["ask_id"]}
+    assert not outcomes.exists()
+
+    accepted = [
+        outcome("choice", label="no"),
+        outcome("number", label=3, value=-4.5),
+        outcome("probability", label=True),
+        outcome("probability", value=1),
+        outcome("ranking", label=["b", "a"]),
+        outcome("a-unknown", label=True),
+    ]
+    for message in accepted:
+        engine.outcome(message)
+    assert len(read_lines(outcomes)) == len(accepted)
+
+    # a point no longer configured is unchecked
+    other = make_config(files={})
+    engine = Engine(other)
+    engine.outcome(outcome("choice", label=True))
+
+
+def test_repeat_detected_at_append(make_config):
+    """A parallel ask wrote the id while this one's decider ran: refused under the lock, the call stays made."""
+    models = '[models."m"]\nkind = "math"\nadapter = "library"\n'
+    config = make_config(point_config(models, ["m"]))
+    journal = config.parent / "r" / "journal.jsonl"
+
+    class Racing(FakeLibrary):
+        def ask(self, message):
+            journal.parent.mkdir(exist_ok=True)
+            journal.write_text('{"ask_id":"a-1"}\n', encoding="utf-8")
+            return super().ask(message)
+
+    fake = Racing(["yes"])
+    with pytest.raises(VetaError) as excinfo:
+        Engine(config, adapters={"m": fake}).ask(ask(ask_id="a-1"))
+    assert excinfo.value.message["error"] == "repeated ask_id: a-1"
+    assert len(fake.calls) == 1
+    assert journal.read_text(encoding="utf-8") == '{"ask_id":"a-1"}\n'
+    assert not (journal.parent / "lock").exists()
+
+
+def test_stale_lock_taken_over(make_config, monkeypatch):
+    config = make_config()
+    lock_file = config.parent / "r" / "lock"
+    lock_file.parent.mkdir()
+    lock_file.write_text("crashed", encoding="utf-8")
+    old = time.time() - 11
+    os.utime(lock_file, (old, old))
+    Engine(config).ask(ask(ask_id="a-1"))
+    assert not lock_file.exists()
+
+    # a live lock is waited for and then refused; it is not removed
+    lock_file.write_text("held", encoding="utf-8")
+    monkeypatch.setattr(lock, "WAIT_S", 0.05)
+    with pytest.raises(VetaError) as excinfo:
+        Engine(config).ask(ask(ask_id="a-2"))
+    assert excinfo.value.message == {"schema": "veta.error", "error": f"cannot lock {lock_file}", "ask_id": "a-2"}
+    assert lock_file.read_text(encoding="utf-8") == "held"
+
+
+def test_release_leaves_a_taken_over_lock(tmp_path):
+    with lock.locked(tmp_path):
+        (tmp_path / "lock").write_text("another holder", encoding="utf-8")
+    assert (tmp_path / "lock").read_text(encoding="utf-8") == "another holder"

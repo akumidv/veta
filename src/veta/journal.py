@@ -29,19 +29,41 @@ def append_line(path, obj):
         handle.flush()
 
 
+def _raw_lines(path):
+    """The lines as bytes: split on \n only, since a JCS string may contain a literal U+2028/U+2029."""
+    try:
+        lines = Path(path).read_bytes().split(b"\n")
+    except FileNotFoundError:
+        return []
+    if lines[-1] == b"":
+        lines.pop()
+    return lines
+
+
+def _parse(line):
+    return parse_json(line.decode("utf-8"))
+
+
+def find_line(path, ask_id):
+    """The last line carrying `ask_id`, or None; a line that does not parse is skipped."""
+    found = None
+    for line in _raw_lines(path):
+        try:
+            row = _parse(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("ask_id") == ask_id:
+            found = row
+    return found
+
+
 def read_lines(path):
     """A torn last line is ignored; a broken line before it is an error (R6.4)."""
-    path = Path(path)
-    if not path.exists():
-        return []
-    # Split on \n only: a JCS string may contain a literal U+2028/U+2029.
-    lines = path.read_text(encoding="utf-8").split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
+    lines = _raw_lines(path)
     rows = []
     for i, line in enumerate(lines):
         try:
-            rows.append(parse_json(line))
+            rows.append(_parse(line))
         except ValueError as exc:
             if i == len(lines) - 1:
                 continue

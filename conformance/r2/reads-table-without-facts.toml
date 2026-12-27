@@ -1,0 +1,19 @@
+# R17 — a table rule needs 'facts': a reads list without it is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.tb"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "table", fact = "kind", map = {bug = "yes"}, default = "no"}
+reads = ["text"]
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","point":"p.tb","case":{}}']
+exit = 2
+expect = [{schema = "veta.error", error = "point 'p.tb': rule needs 'facts', which reads does not declare"}]

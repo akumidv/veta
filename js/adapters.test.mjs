@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { contentHash } from "./canonical.mjs";
 import { Engine, VetaError } from "./index.mjs";
 import { REPO, answerBody, ask, makeConfig, modelsConfig, startServer, workspace } from "./support.mjs";
 
@@ -286,4 +287,64 @@ test("test_unexpected_adapter_exception_names_only_its_type", async (t) => {
   const lib = out.deciders.find((entry) => entry.model === "lib:one");
   assert.equal(lib.reason, "error: TypeError");
   assert.equal(out.answer, "no");
+});
+
+const FULL_CASE = { text: "zebra", features: { n: 1 }, facts: { severity: "4" } };
+
+// Ask one decider of each kind that receives the case; return what each got.
+async function received(t, pointExtra, extra) {
+  const root = workspace(t);
+  const server = await startServer(t, [{ body: answerBody("yes") }]);
+  const text = modelsConfig({
+    models: {
+      "ext:proc": 'kind = "external"\nadapter = "process"\ncommand = ["./m.sh"]',
+      "ext:http": `kind = "external"\nadapter = "http"\nurl = "${server.url}"`,
+      "llm:a": 'kind = "llm"',
+      "lib:a": 'kind = "external"\nadapter = "library"',
+    },
+    pointExtra: `sampling = {remote = 1}\n${pointExtra}`,
+  });
+  const config = makeConfig(root, { text });
+  script(config, "m.sh", `cat > "$(dirname "$0")/seen.json"\necho '{"schema":"veta.answer","answer":"yes"}'`);
+  let library, prompt;
+  const engine = new Engine(config, {
+    adapters: { "lib:a": { ask: (message) => ((library = message), { schema: "veta.answer", answer: "yes" }) } },
+    launcher: (target, text_) => ((prompt = text_), "yes"),
+  });
+  const out = await engine.ask(ask({ ask_id: "a-1", case: { ...FULL_CASE, other: "x" }, ...extra }));
+  assert.ok(out.deciders.every((entry) => entry.status === "ok"));
+  const process_ = JSON.parse(fs.readFileSync(path.join(path.dirname(config), "seen.json"), "utf8"));
+  const journal = fs.readFileSync(path.join(path.dirname(config), "r", "journal.jsonl"), "utf8");
+  return {
+    sent: [process_, JSON.parse(server.requests[0].body), library],
+    prompt,
+    caseHash: JSON.parse(journal).case_hash,
+  };
+}
+
+test("test_only_read_fields_sent", async (t) => {
+  const extra = { artifact: "pr:1", subject: "s:1", session: "sess-1", want: { explain: false }, other: 1 };
+  const { sent, prompt, caseHash } = await received(t, 'reads = ["facts"]', extra);
+  const expected = {
+    schema: "veta.ask",
+    ask_id: "a-1",
+    point: "report.is_defect",
+    case: { facts: { severity: "4" } },
+    want: { explain: false },
+  };
+  for (const message of sent) assert.deepEqual(message, expected);
+  assert.ok(prompt.includes("Facts:") && !prompt.includes("zebra") && !prompt.includes("Features:"));
+  assert.equal(caseHash, contentHash({ ...FULL_CASE, other: "x" }), "the hash is of the case as received");
+});
+
+test("test_reads_absent_sends_all", async (t) => {
+  const { sent } = await received(t, "", {});
+  for (const message of sent) {
+    assert.deepEqual(message, {
+      schema: "veta.ask",
+      ask_id: "a-1",
+      point: "report.is_defect",
+      case: FULL_CASE,
+    });
+  }
 });

@@ -1,0 +1,79 @@
+# R5 — a challenger skipped by the shadow limit is charged nothing; one deferred by it is charged like any
+# deferral. One call in the budget: in p.skip the call is still there on the next ask; in p.cut it is spent.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[shadow]
+time_s = 0.4
+
+[budget]
+calls = 1
+
+[models."ext:slow"]
+kind = "external"
+adapter = "process"
+command = ["./sleep.sh"]
+breaker = {failures = 1, pause_s = 60}
+
+[models."ext:far"]
+kind = "external"
+adapter = "process"
+command = ["./yes.sh"]
+remote = true
+
+[models."ext:farslow"]
+kind = "external"
+adapter = "process"
+command = ["./sleep.sh"]
+remote = true
+breaker = {failures = 100, pause_s = 60}
+
+[point."p.skip"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:slow", "ext:far"]
+sampling = {remote = 1}
+
+[point."p.cut"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:farslow"]
+sampling = {remote = 1}
+'''
+
+[files]
+"sleep.sh" = '''
+#!/bin/sh
+exec sleep 5
+'''
+"yes.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.answer","answer":"yes"}'
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.skip","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.skip","case":{}}',
+]
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "ext:slow", status = "deferred", reason = "shadow time limit"}, {model = "ext:far", status = "skipped", reason = "shadow time limit"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "ext:slow", status = "skipped", reason = "circuit open"}, {model = "ext:far", status = "ok", answer = "yes"}]},
+]
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-3","point":"p.cut","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-4","point":"p.cut","case":{}}',
+]
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "ext:farslow", status = "deferred", reason = "shadow time limit"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "ext:farslow", status = "skipped", reason = "over budget"}]},
+]

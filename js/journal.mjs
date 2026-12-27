@@ -31,6 +31,27 @@ export function appendLine(filePath, obj) {
   }
 }
 
+/** The object lines that parse, for a scan that skips the rest; no file, no lines. */
+export function scanLines(filePath) {
+  let text;
+  try {
+    text = fs.readFileSync(filePath, "utf8");
+  } catch (exc) {
+    if (exc.code === "ENOENT" || exc.code === "ENOTDIR") return [];
+    throw exc;
+  }
+  const rows = [];
+  for (const line of text.split("\n")) {
+    try {
+      const row = parseJson(line);
+      if (row !== null && typeof row === "object" && !Array.isArray(row)) rows.push(row);
+    } catch {
+      // torn or broken: not this scan's business
+    }
+  }
+  return rows;
+}
+
 export function readLines(filePath) {
   // A torn last line is ignored; a broken line before it is an error (R6.4).
   if (!fs.existsSync(filePath)) return [];

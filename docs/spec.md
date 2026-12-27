@@ -23,6 +23,9 @@ does not know, and ignore a field it does not know.
 - **R1.4 — the library API and the CLI give the same answer.** Test: `unit tests/test_contract.py::test_api_equals_cli`.
 - **R1.5 — an unknown field is ignored.** GIVEN a `veta.ask` with an extra field `"priority": "high"` · THEN the
   same `veta.answer` as without it. Test: `unit tests/test_contract.py::test_unknown_field_ignored`.
+- **R1.6 — a repeated `ask_id` is refused** (D-VETA-ASKID (a)) · ADDED. GIVEN a journal that holds `a-1` · WHEN an ask
+  with `ask_id = "a-1"` comes, from the same process or another · THEN `veta.error` names the id, no decider is called
+  and the journal gains no line. Test: `unit tests/test_contract.py::test_repeated_ask_id_refused`.
 
 ### R2 — One configuration file; nothing read of the module's own accord · ADDED
 
@@ -48,7 +51,7 @@ A point SHALL answer with its rule whenever its champion is absent, unconfigured
 The champion SHALL answer every ask; challengers SHALL run in shadow within the point's sampling rate and the
 ask's and the session's budget, and every skip SHALL be listed in the answer and the journal.
 
-- **R4.1 — local challengers always run.** Test: `unit tests/test_engine.py::test_local_challengers_every_ask`.
+- **R4.1 — built-in challengers always run; other local ones run on every ask within the shadow limit.** Test: `unit tests/test_engine.py::test_local_challengers_every_ask`.
 - **R4.2 — a remote challenger over budget is skipped and listed.** Test: `unit tests/test_engine.py::test_budget_skip_listed`.
 - **R4.3 — lexical kNN answers from labelled cases, standard library only.**
   GIVEN five labelled cases · WHEN a near-duplicate of one is asked · THEN lexical kNN answers its label with the
@@ -56,6 +59,14 @@ ask's and the session's budget, and every skip SHALL be listed in the answer and
 - **R4.4 — embedding kNN uses cached vectors.** GIVEN an embedding model faked to count calls · WHEN the same case
   is asked twice · THEN one embedding call. Test: `unit tests/test_knn.py::test_embedding_cache`.
 - **R4.5 — embedding kNN, live.** Test: `live` — one embedding model probed; its row names the model.
+- **R4.7 — a session's budget holds across processes** (D-VETA-SESSION (a)) · ADDED. GIVEN `[budget] calls = 1` and a remote challenger sampled at `1.0` · WHEN
+  two processes ask one after the other with `"session": "s-1"` · THEN the second lists its remote challenger as
+  `skipped`, over budget; WHEN the second names `s-2` · THEN its challenger is called.
+  Test: `unit tests/test_engine.py::test_session_budget_across_processes`.
+- **R4.8 — an ask waits for its challengers up to one limit** (D-VETA-SHADOW (a)) · ADDED. GIVEN `[shadow] time_s = 1`
+  and two `process` challengers that sleep five seconds · WHEN asked · THEN the champion's answer comes well before five seconds, the first challenger is `deferred`
+  and the second `skipped`, both with the reason `shadow time limit`, and only the first adds a failure to the
+  circuit-breaker. Test: `unit tests/test_engine.py::test_shadow_time_limit`.
 - **R4.6 — every answer type is answered.** GIVEN one point per type (`choice`, `binary`, `number`, `probability`,
   `ranking`) and a decider for each · THEN each answer validates against its type. Test: `unit tests/test_engine.py::test_answer_types`.
 
@@ -67,9 +78,13 @@ ask's and the session's budget, and every skip SHALL be listed in the answer and
 
 ### R6 — The journal joins the outcome by `ask_id` and stores no case · ADDED
 
-- **R6.1 — three asks, three lines, each with the state hash and every decider's answer.** Test: `unit tests/test_journal.py::test_journal_lines`.
+- **R6.1 — three asks, three lines, each with the case hash, the state hash and every decider's answer.** Test: `unit tests/test_journal.py::test_journal_lines`.
 - **R6.2 — no line holds the case text or its features.** Test: `unit tests/test_journal.py::test_journal_has_no_case`.
 - **R6.3 — an outcome labels its ask; a numeric outcome carries its value.** Test: `unit tests/test_journal.py::test_outcome_labels_ask`.
+- **R6.5 — a label that does not fit its point is refused** (D-VETA-LABELTYPE (a)) · ADDED. GIVEN a journalled ask of a
+  `choice` point · WHEN an outcome with `"label": true` comes · THEN `veta.error` names the type and nothing is stored;
+  GIVEN an `ask_id` the journal lacks · THEN the same outcome is stored.
+  Test: `unit tests/test_journal.py::test_label_type_checked`.
 - **R6.4 — a torn last line is ignored.** Test: `unit tests/test_journal.py::test_torn_tail`.
 
 ### R7 — The registry reaches every model through a closed set of adapters · ADDED
@@ -103,12 +118,16 @@ ask's and the session's budget, and every skip SHALL be listed in the answer and
 - **R9.6 — a numeric challenger is better when the bootstrap interval of its error difference lies below zero.**
   GIVEN a seed in the configuration · WHEN the review runs twice · THEN both reports give the same interval, and a
   proposal only when it lies below zero. Test: `unit tests/test_review.py::test_numeric_bootstrap`.
-- **R9.7 — several challengers are corrected by Holm's method; one artifact counts once.** GIVEN two challengers
-  with raw p-values `0.03` and `0.04`, and a task that asked the point three times · WHEN the review runs · THEN
+- **R9.7 — several challengers are corrected by Holm's method; one artifact and subject count once.** GIVEN two challengers
+  with raw p-values `0.03` and `0.04`, and a task that asked the point three times about one subject · WHEN the review runs · THEN
   neither is proposed, and the task counts as one case. Test: `unit tests/test_review.py::test_holm_and_one_case_per_artifact`.
 - **R9.8 — a refit of the champion takes the same test.** GIVEN a closed point whose champion is refitted in the
   review, and the refit differs from the current version on 10 holdout cases · WHEN the refit is right on 8 of them
   · THEN it is neither applied nor proposed, and the report gives `b = 8`, `c = 2` and the p-value. Test: `unit tests/test_review.py::test_refit_is_a_challenger`.
+
+- **R9.9 — two subjects of one artifact are two cases** (D-VETA-ASKID (a)) · ADDED. GIVEN labelled asks on one artifact
+  with two subjects, and two asks with no artifact · WHEN the review runs · THEN it counts four cases.
+  Test: `unit tests/test_review.py::test_case_is_artifact_and_subject`.
 
 ### R10 — The policy decides apply or propose · ADDED
 
@@ -129,10 +148,13 @@ ask's and the session's budget, and every skip SHALL be listed in the answer and
   WHEN the review runs · THEN nothing is applied, and a proposal is written that names the calibration; WHEN the
   interval holds zero · THEN the change applies. Test: `unit tests/test_review.py::test_calibration_guard`.
 
-### R11 — The status is one line, and an ask never prints it · ADDED
+### R11 — The status is one line, and an ask never prints it · MODIFIED (D-VETA-STATUS (a))
 
-- **R11.1.** GIVEN `report.is_defect` with 40 new labelled outcomes and an undecided proposal · WHEN `veta
-  status` runs · THEN one line names the point and the command; an ask never prints it.
+Built with the review cycle (R8–R10), whose command it names.
+
+- **R11.1.** GIVEN `report.is_defect` with new labelled outcomes past its threshold and no proposal, or with an
+  undecided proposal and no new outcome · WHEN `veta status` runs · THEN one line names the point and the command; GIVEN
+  neither · THEN no line; an ask never prints it.
   Test: `unit tests/test_review.py::test_status_line`.
 
 ### R12 — Stores by level: `local` local, `accepted` by scope · ADDED
@@ -151,20 +173,24 @@ ask's and the session's budget, and every skip SHALL be listed in the answer and
 - **R14.1 — it imports nothing from a host.** GIVEN the module's sources · THEN no import names a host or a path
   outside the package. Test: `unit tests/test_separation.py::test_no_host_import`.
 
-### R15 — An unlabelled ask can be labelled later, by a labeller outside the module · ADDED
+### R15 — An unlabelled ask can be labelled later, by a labeller outside the module · MODIFIED (D-VETA-LABELRANK (a))
 
-The module SHALL list every ask with no outcome, with its `artifact`, and SHALL join an outcome to its ask whenever it
+R15.1 comes before the review cycle; R15.2–R15.5 are observed through the review and are built with it. The module
+SHALL list every ask with no outcome, with its `artifact` and `subject`, and SHALL join an outcome to its ask whenever it
 comes, ranking repeated outcomes by source.
 
-- **R15.1 — the pending list.** GIVEN five asks, two with outcomes, one with a `artifact` · WHEN `veta pending` runs
-  · THEN three `veta.pending` lines, the one with a `artifact` carrying it. Test: `unit tests/test_labeller.py::test_pending_lists_unlabelled`.
+- **R15.1 — the pending list.** GIVEN five asks, two with outcomes, one of the others with an `artifact` and a
+  `subject` · WHEN `veta pending` runs · THEN three `veta.pending` lines, that one carrying both. Test: `unit tests/test_labeller.py::test_pending_lists_unlabelled`.
 - **R15.2 — a late outcome joins.** GIVEN an ask journalled before a hundred others · WHEN its outcome comes ·
   THEN the review counts it. Test: `unit tests/test_labeller.py::test_late_outcome_joins`.
 - **R15.3 — the stronger source wins; an inferred label never promotes.** GIVEN a `delegate` outcome and then a
   `verifier` one for the same ask · THEN the review uses the `verifier` label; GIVEN only `delegate` labels ·
   THEN no promotion. Test: `unit tests/test_labeller.py::test_source_precedence`.
-- **R15.4 — a dispute is left out and listed.** GIVEN `owner` and a trusted `verifier` disagreeing on one ask ·
+- **R15.4 — a dispute is left out and listed.** GIVEN a `gate` and a trusted `verifier` disagreeing on one ask ·
   THEN the review leaves it out and names it. Test: `unit tests/test_labeller.py::test_disputed_ask_listed`.
+- **R15.5 — the owner's label wins and shows what it overrode.** GIVEN the disputed ask of R15.4, or an ask with only a
+  trusted `verifier` label · WHEN an `owner` outcome that disagrees comes · THEN the review uses the `owner` label and
+  lists the overridden one. Test: `unit tests/test_labeller.py::test_owner_label_wins`.
 
 ### R16 — Two implementations answer alike · ADDED (D-DM-TWIN (b))
 
@@ -176,3 +202,15 @@ comes, ranking repeated outcomes by source.
 - **R16.3 — the node core needs no package.** GIVEN no npm dependency installed · WHEN a point with a rule and
   lexical kNN is asked through the node command line · THEN it answers (the twin of R3.2). Test:
   `unit js/engine.test.mjs::core needs no package`.
+
+### R17 — A decider receives only what the point reads · ADDED (D-VETA-READS (a))
+
+- **R17.1 — an undeclared field reaches no decider.** GIVEN `reads = ["facts"]` and a case with `text` and `facts` ·
+  WHEN a `process`, an `http`, a `launcher` and a `library` decider are asked · and the ask carries `artifact`, `subject` and
+  `session` · THEN none receives `text` or any of the three.
+  Test: `unit tests/test_adapters.py::test_only_read_fields_sent`.
+- **R17.2 — a point whose rule or decider needs an undeclared field is refused at load.** GIVEN `reads = ["facts"]` with
+  a lexical kNN decider, or `reads = ["text"]` with a `match` or a
+  `threshold` rule · THEN the load fails and names the point and the
+  field. Test: `unit tests/test_config.py::test_undeclared_field_refused_at_load`.
+- **R17.3 — without `reads` every field is received.** Test: `unit tests/test_adapters.py::test_reads_absent_sends_all`.

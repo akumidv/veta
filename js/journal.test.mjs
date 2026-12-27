@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { VetaError } from "./index.mjs";
+import { Engine, VetaError } from "./index.mjs";
 import { readLines } from "./journal.mjs";
 import { loadSchema, validate } from "./validate.mjs";
 import { CASES, KNN_CONFIG, ask, cli, makeConfig, workspace } from "./support.mjs";
@@ -123,4 +123,82 @@ test("test_state_hash_ignores_other_models", (t) => {
   assert.equal(code, 0);
   const changedHash = readLines(path.join(path.dirname(changed), "r", "journal.jsonl"))[0].state_hash;
   assert.notEqual(changedHash, hashes[0]);
+});
+const TYPED_CONFIG = `schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+
+[point."p.binary"]
+answer = {type = "binary"}
+rule = {kind = "constant", value = true}
+
+[point."p.number"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 1}
+
+[point."p.probability"]
+answer = {type = "probability"}
+rule = {kind = "constant", value = 0.5}
+
+[point."p.ranking"]
+answer = {type = "ranking", items = ["a", "b"]}
+rule = {kind = "constant", value = ["a", "b"]}
+`;
+
+test("test_label_type_checked", async (t) => {
+  const config = makeConfig(workspace(t), { text: TYPED_CONFIG });
+  const engine = new Engine(config);
+  const store = path.join(path.dirname(config), "r", "outcomes.jsonl");
+  for (const type of ["choice", "binary", "number", "probability", "ranking"]) {
+    await engine.ask(ask({ point: `p.${type}`, ask_id: `a-${type}` }));
+  }
+  const outcome = (ask_id, extra) => ({ schema: "veta.outcome", ask_id, source: "gate", ...extra });
+  const refused = [
+    ["choice", { label: true }, "label"],
+    ["choice", { label: "maybe" }, "label"],
+    ["choice", { value: 1 }, "value"],
+    ["binary", { label: "yes" }, "label"],
+    ["number", { label: "3" }, "label"],
+    ["number", { label: 3, value: 2, ...{ label: true } }, "label"],
+    ["probability", { value: 1.5 }, "value"],
+    ["probability", { label: 2 }, "label"],
+    ["ranking", { label: ["a"] }, "label"],
+  ];
+  for (const [type, extra, field] of refused) {
+    assert.throws(
+      () => engine.outcome(outcome(`a-${type}`, extra)),
+      (exc) => {
+        assert.deepEqual(exc.message, {
+          schema: "veta.error",
+          error: `${field} does not fit type ${type}`,
+          ask_id: `a-${type}`,
+        });
+        return true;
+      }
+    );
+  }
+  assert.ok(!fs.existsSync(store), "nothing is stored");
+
+  const accepted = [
+    ["a-choice", { label: "yes" }],
+    ["a-binary", { label: false }],
+    ["a-number", { label: 2, value: 7 }],
+    ["a-probability", { label: true, value: 1 }],
+    ["a-probability", { label: 0.25 }],
+    ["a-ranking", { label: ["b", "a"] }],
+    ["a-unknown", { label: true, value: 9 }],
+  ];
+  for (const [askId, extra] of accepted) engine.outcome(outcome(askId, extra));
+  assert.equal(readLines(store).length, accepted.length);
+
+  // of several lines with the id the last counts; a broken line is skipped; a gone point is unchecked
+  const journal = path.join(path.dirname(config), "r", "journal.jsonl");
+  fs.appendFileSync(journal, '{broken\n{"ask_id":"a-choice","point":"p.binary"}\n{"ask_id":"a-binary","point":"gone"}\n');
+  engine.outcome(outcome("a-choice", { label: true }));
+  engine.outcome(outcome("a-binary", { label: "anything" }));
 });

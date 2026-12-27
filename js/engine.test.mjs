@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -16,6 +17,7 @@ import {
   answerBody,
   ask,
   cli,
+  cliAsync,
   makeConfig,
   modelsConfig,
   startServer,
@@ -372,4 +374,172 @@ test("test_champion_first_declared_order_listed", async (t) => {
   const out = await new Engine(config, { adapters: { "l:a": make("a"), "l:b": make("b"), "l:c": make("c") } }).ask(ask());
   assert.deepEqual(order, ["c", "a", "b"]);
   assert.deepEqual(out.deciders.map((entry) => entry.model), [undefined, "l:a", "l:b", "l:c"]);
+});
+
+const LIB = 'kind = "external"\nadapter = "library"';
+
+function sessionsFile(config) {
+  return path.join(path.dirname(config), "r", "sessions.json");
+}
+
+function sessionConfig(t, url, { tables = "[budget]\ncalls = 1\n", model = HTTP(url) } = {}) {
+  return makeConfig(workspace(t), {
+    text: modelsConfig({ models: { "dm:a": model }, pointExtra: "sampling = {remote = 1}", tables }),
+  });
+}
+
+async function reasonOf(engine, extra) {
+  const entry = entryOf(await engine.ask(ask(extra)), "dm:a");
+  return entry.reason ?? entry.status;
+}
+
+test("test_session_budget_across_processes", async (t) => {
+  const server = await startServer(t, [{ body: answerBody("yes") }]);
+  const config = sessionConfig(t, server.url);
+  const run = async (session) => {
+    const [code, out] = await cliAsync(config, "ask", [ask({ session })]);
+    assert.equal(code, 0);
+    return entryOf(out[0], "dm:a").reason ?? "ok";
+  };
+  assert.equal(await run("s-1"), "ok");
+  assert.equal(await run("s-1"), "over budget");
+  assert.equal(await run("s-2"), "ok");
+  assert.equal(server.requests.length, 2);
+});
+
+test("test_session_counters", async (t) => {
+  const server = await startServer(t, [{ body: answerBody("yes", { cost: { tokens: 30 } }) }]);
+  const config = sessionConfig(t, server.url, { tables: "[budget]\ncalls = 2\n" });
+  const engine = new Engine(config, { clock: () => 1000 });
+  // asks in flight together still respect the limit
+  const reasons = await Promise.all([0, 1, 2].map(() => reasonOf(engine, { session: "s" })));
+  assert.deepEqual(reasons, ["ok", "ok", "over budget"]);
+  assert.equal(fs.readFileSync(sessionsFile(config), "utf8"), '{"s":{"calls":2,"time":1000,"tokens":60}}\n');
+  // the session's counters replaced the engine's own
+  assert.deepEqual([engine.sessionCalls, engine.sessionTokens], [0, 0]);
+  assert.equal(await reasonOf(engine), "ok");
+
+  const unlimited = sessionConfig(t, server.url, { tables: "" });
+  assert.equal(await reasonOf(new Engine(unlimited), { session: "s" }), "ok");
+  assert.ok(!fs.existsSync(sessionsFile(unlimited)));
+});
+
+test("test_session_call_given_back", async (t) => {
+  delete process.env.VETA_TEST_KEY_Y;
+  const url = "http://127.0.0.1:1/";
+  const config = sessionConfig(t, url, { model: HTTP(url, 'api_key_env = "VETA_TEST_KEY_Y"') });
+  const engine = new Engine(config, { clock: () => 1000 });
+  assert.equal(await reasonOf(engine, { session: "s" }), "missing secret VETA_TEST_KEY_Y");
+  assert.equal(fs.readFileSync(sessionsFile(config), "utf8"), '{"s":{"calls":0,"time":1000,"tokens":0}}\n');
+});
+
+test("test_session_expiry", async (t) => {
+  const server = await startServer(t, [{ body: answerBody("yes") }]);
+  const config = sessionConfig(t, server.url);
+  const week = 7 * 24 * 60 * 60;
+  let now = 1000;
+  const engine = new Engine(config, { clock: () => now });
+  assert.equal(await reasonOf(engine, { session: "old" }), "ok");
+  now = 1000 + week; // not more than 7 days: kept
+  assert.equal(await reasonOf(engine, { session: "other" }), "ok");
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionsFile(config), "utf8"))), ["old", "other"]);
+  now = 1001 + week;
+  assert.equal(await reasonOf(engine, { session: "third" }), "ok");
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionsFile(config), "utf8"))), ["other", "third"]);
+  assert.equal(await reasonOf(engine, { session: "old" }), "ok");
+  // an exhausted session opens again by age alone, with no write in between
+  assert.equal(await reasonOf(engine, { session: "old" }), "over budget");
+  now += week + 1;
+  assert.equal(await reasonOf(engine, { session: "old" }), "ok");
+});
+
+test("test_session_file_damaged", async (t) => {
+  const server = await startServer(t, [{ body: answerBody("yes") }]);
+  const config = sessionConfig(t, server.url);
+  fs.mkdirSync(path.dirname(sessionsFile(config)), { recursive: true });
+  for (const damaged of ["{not json", "[1]", '{"s":null}']) {
+    fs.writeFileSync(sessionsFile(config), damaged);
+    assert.equal(await reasonOf(new Engine(config), { session: "s" }), "ok", damaged);
+  }
+});
+
+test("test_session_named_as_a_prototype_key", async (t) => {
+  const server = await startServer(t, [{ body: answerBody("yes") }]);
+  const config = sessionConfig(t, server.url);
+  const engine = new Engine(config);
+  for (const session of ["__proto__", "constructor"]) {
+    assert.equal(await reasonOf(engine, { session }), "ok", session);
+    assert.equal(await reasonOf(new Engine(config), { session }), "over budget", session);
+  }
+  const stored = JSON.parse(fs.readFileSync(sessionsFile(config), "utf8"));
+  assert.ok(Object.hasOwn(stored, "__proto__") && Object.hasOwn(stored, "constructor"));
+});
+
+test("test_shadow_time_limit", async (t) => {
+  const root = workspace(t);
+  const sleeper = 'kind = "external"\nadapter = "process"\ncommand = ["sleep", "5"]';
+  const config = makeConfig(root, {
+    text: modelsConfig({
+      models: { "lib:c": LIB, "ext:a": sleeper, "ext:b": sleeper },
+      champion: "lib:c",
+      tables: "[shadow]\ntime_s = 0.4\n",
+    }),
+  });
+  const adapters = { "lib:c": { ask: () => ({ schema: "veta.answer", answer: "yes" }) } };
+  const started = Date.now();
+  const out = await new Engine(config, { adapters }).ask(ask());
+  assert.ok(Date.now() - started < 3000);
+  assert.equal(out.answer, "yes");
+  assert.deepEqual(
+    ["ext:a", "ext:b"].map((id) => [entryOf(out, id).status, entryOf(out, id).reason]),
+    [["deferred", "shadow time limit"], ["skipped", "shadow time limit"]]
+  );
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(breakerFile(config), "utf8"))), ["ext:a"]);
+});
+
+test("test_shadow_limit_covers_the_http_body_and_the_launcher", async (t) => {
+  // headers at once, the body never
+  const server = http.createServer((req, res) => {
+    res.writeHead(200);
+    res.write("{");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const run = async (models, tables, champion = "rule") => {
+    const config = makeConfig(workspace(t), {
+      text: modelsConfig({ models, champion, pointExtra: "sampling = {remote = 1}", tables }),
+    });
+    const out = await new Engine(config).ask(ask());
+    return out.deciders.slice(1).map((entry) => entry.reason);
+  };
+  const short = "[shadow]\ntime_s = 0.3\n";
+  assert.deepEqual(await run({ "dm:a": HTTP(url) }, short), ["shadow time limit"]);
+  // the call's own timeout is the smaller, and it bounds the champion alone
+  assert.deepEqual(await run({ "dm:a": HTTP(url, "timeout_s = 0.2") }, "[shadow]\ntime_s = 5\n"), ["timeout"]);
+  assert.deepEqual(await run({ "dm:a": HTTP(url, "timeout_s = 0.3") }, "[shadow]\ntime_s = 0.05\n", "dm:a"), ["timeout"]);
+  const launcher = '[launcher]\ncommand = ["sleep", "5"]\n';
+  assert.deepEqual(await run({ "llm:a": 'kind = "llm"' }, short + launcher), ["shadow time limit"]);
+});
+
+test("test_shadow_limit_does_not_cut_off_the_host", async (t) => {
+  const later = (value) => new Promise((resolve) => setTimeout(resolve, 150, value));
+  const config = makeConfig(workspace(t), {
+    text: modelsConfig({
+      models: { "lib:a": LIB, "llm:b": 'kind = "llm"\nremote = false', "lib:c": LIB },
+      tables: "[shadow]\ntime_s = 0.05\n",
+    }),
+  });
+  const adapters = {
+    "lib:a": { ask: () => later({ schema: "veta.answer", answer: "yes" }) },
+    "lib:c": { ask: () => ({ schema: "veta.answer", answer: "yes" }) },
+  };
+  const out = await new Engine(config, { adapters, launcher: () => later("yes") }).ask(ask());
+  assert.deepEqual(
+    out.deciders.slice(1).map((entry) => entry.reason ?? entry.status),
+    ["ok", "shadow time limit", "shadow time limit"]
+  );
 });

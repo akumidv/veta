@@ -6,8 +6,8 @@ import re
 import jsonschema
 import pytest
 
-from conftest import REPO, ask, without_cost
-from veta import Engine
+from conftest import REPO, FakeLibrary, ask, point_config, without_cost
+from veta import Engine, VetaError
 from veta.contract import parse_json
 from veta.validate import load_schema, validate
 
@@ -58,7 +58,8 @@ def test_api_equals_cli(make_config, cli):
     message = ask(ask_id="a-fixed", case={"facts": {"severity": "4"}})
     code, out = cli(config, "ask", [message])
     assert code == 0
-    from_api = Engine(config).ask(message)
+    # a journal of its own: the id is already in the first one
+    from_api = Engine(make_config(folder="api")).ask(message)
     assert without_cost(from_api) == without_cost(out[0])
 
 
@@ -66,9 +67,12 @@ def test_unknown_field_ignored(make_config, cli):
     config = make_config()
     plain = ask(ask_id="a-fixed", case={"features": {"severity": 1}})
     extra = dict(plain, priority="high")
-    code, out = cli(config, "ask", [plain, extra])
+    code, out = cli(config, "ask", [plain])
     assert code == 0
-    assert without_cost(out[0]) == without_cost(out[1])
+    # a journal of its own: the id is already in the first one
+    code, other = cli(make_config(folder="extra"), "ask", [extra])
+    assert code == 0
+    assert without_cost(out[0]) == without_cost(other[0])
 
 
 def test_validator_agrees_with_jsonschema():
@@ -150,3 +154,25 @@ def test_validator_agrees_with_jsonschema():
         checker = jsonschema.Draft202012Validator(schema)
         for instance in cases:
             assert (not validate(instance, schema)) == checker.is_valid(instance), (name, instance)
+
+def test_repeated_ask_id_refused(make_config, cli):
+    models = '[models."m"]\nkind = "math"\nadapter = "library"\n'
+    config = make_config(point_config(models, ["m"]))
+    fake = FakeLibrary(["yes"])
+    engine = Engine(config, adapters={"m": fake})
+    message = ask(ask_id="a-1")
+    engine.ask(message)
+    journal = config.parent / "r" / "journal.jsonl"
+    before = journal.read_bytes()
+    for other in (engine, Engine(config, adapters={"m": fake})):
+        with pytest.raises(VetaError) as excinfo:
+            other.ask(message)
+        assert excinfo.value.message == {"schema": "veta.error", "error": "repeated ask_id: a-1", "ask_id": "a-1"}
+    assert len(fake.calls) == 1
+    assert journal.read_bytes() == before
+
+    # another process
+    plain = make_config(folder="plain")
+    assert cli(plain, "ask", [message])[0] == 0
+    code, out = cli(plain, "ask", [message])
+    assert (code, out[0]["error"]) == (2, "repeated ask_id: a-1")
