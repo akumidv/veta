@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veta/schemas/answer.schema.json",
+  "title": "veta.answer",
+  "type": "object",
+  "properties": {
+    "schema": { "const": "veta.answer" },
+    "ask_id": { "type": "string" },
+    "point": { "type": "string" },
+    "answer": { "$ref": "#/$defs/answer_value" },
+    "interval": { "type": "array", "items": { "type": "number" } },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "answered_by": { "$ref": "#/$defs/answered_by" },
+    "rule_answer": { "$ref": "#/$defs/answer_value" },
+    "deciders": { "type": "array", "items": { "$ref": "#/$defs/decider" } },
+    "explain": { "type": "string" }
+  },
+  "required": ["schema", "ask_id", "point", "answer", "answered_by", "rule_answer", "deciders"],
+  "$defs": {
+    "answer_value": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "boolean" },
+        { "type": "number" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    },
+    "answered_by": {
+      "type": "object",
+      "properties": {
+        "decider": { "type": "string" },
+        "model": { "type": "string" },
+        "params": { "type": "string" }
+      },
+      "required": ["decider", "model", "params"]
+    },
+    "decider": {
+      "type": "object",
+      "properties": {
+        "decider": { "type": "string" },
+        "model": { "type": "string" },
+        "answer": { "$ref": "#/$defs/answer_value" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "status": { "enum": ["ok", "deferred", "skipped"] },
+        "interval": { "type": "array", "items": { "type": "number" } },
+        "reason": { "type": "string" },
+        "prompt": { "type": "string" },
+        "cost": {
+          "type": "object",
+          "properties": {
+            "ms": { "type": "number", "minimum": 0 },
+            "tokens": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["ms"]
+        }
+      },
+      "required": ["decider", "status"]
+    }
+  }
+}

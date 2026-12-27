@@ -1,0 +1,27 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[point.\"p.choice\"]\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"threshold\", fact = \"severity\", at_least = 3, then = \"yes\", else = \"no\"}\n",
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-plain\",\"point\":\"p.choice\",\"case\":{\"facts\":{\"severity\":\"4\"}}}",
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-extra\",\"point\":\"p.choice\",\"case\":{\"facts\":{\"severity\":\"4\"}},\"priority\":\"high\"}"
+      ],
+      "exit": 0,
+      "expect": [
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-plain",
+          "answer": "yes",
+          "rule_answer": "yes"
+        },
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-extra",
+          "answer": "yes",
+          "rule_answer": "yes"
+        }
+      ]
+    }
+  ]
+}

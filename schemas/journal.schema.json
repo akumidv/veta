@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veta/schemas/journal.schema.json",
+  "title": "veta.journal",
+  "type": "object",
+  "properties": {
+    "schema": { "const": "veta.journal" },
+    "ask_id": { "type": "string" },
+    "point": { "type": "string" },
+    "time": { "type": "string" },
+    "state_hash": { "type": "string" },
+    "case_hash": { "type": "string" },
+    "artifact": { "type": "string" },
+    "subject": { "type": "string" },
+    "answer": { "$ref": "#/$defs/answer_value" },
+    "interval": { "type": "array", "items": { "type": "number" } },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "answered_by": { "$ref": "#/$defs/answered_by" },
+    "champion": { "type": "string" },
+    "deciders": { "type": "array", "items": { "$ref": "#/$defs/decider" } }
+  },
+  "required": [
+    "schema", "ask_id", "point", "time", "state_hash", "case_hash",
+    "answer", "answered_by", "champion", "deciders"
+  ],
+  "$defs": {
+    "answer_value": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "boolean" },
+        { "type": "number" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    },
+    "answered_by": {
+      "type": "object",
+      "properties": {
+        "decider": { "type": "string" },
+        "model": { "type": "string" },
+        "params": { "type": "string" }
+      },
+      "required": ["decider", "model", "params"]
+    },
+    "decider": {
+      "type": "object",
+      "properties": {
+        "decider": { "type": "string" },
+        "model": { "type": "string" },
+        "answer": { "$ref": "#/$defs/answer_value" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "status": { "enum": ["ok", "deferred", "skipped"] },
+        "interval": { "type": "array", "items": { "type": "number" } },
+        "reason": { "type": "string" },
+        "prompt": { "type": "string" },
+        "cost": {
+          "type": "object",
+          "properties": {
+            "ms": { "type": "number", "minimum": 0 },
+            "tokens": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["ms"]
+        }
+      },
+      "required": ["decider", "status"]
+    }
+  }
+}

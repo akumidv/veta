@@ -1,0 +1,53 @@
+# R1 — a host-given ask_id the journal already holds is refused: in one process and across two runs, whatever
+# the point or the case; the journal gains no line. An unknown point is reported before the repeat.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+
+[point."p.other"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.choice","case":{"text":"one"}}',
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.choice","case":{"text":"one"}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.choice","case":{"text":"one"}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.answer", ask_id = "a-1", answer = "yes"},
+  {schema = "veta.error", ask_id = "a-1", error = "repeated ask_id: a-1"},
+  {schema = "veta.answer", ask_id = "a-2", answer = "yes"},
+]
+expect_journal = [{ask_id = "a-1"}, {ask_id = "a-2"}]
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.other","case":{"text":"two"}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.choice","case":{"text":"one"}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.error", ask_id = "a-1", error = "repeated ask_id: a-1"},
+  {schema = "veta.error", ask_id = "a-2", error = "repeated ask_id: a-2"},
+]
+expect_journal = [{ask_id = "a-1", point = "p.choice"}, {ask_id = "a-2"}]
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-1","point":"p.none","case":{}}']
+exit = 2
+forbid_text = ["repeated ask_id"]
+expect = [{schema = "veta.error", ask_id = "a-1"}]
+expect_journal = [{ask_id = "a-1"}, {ask_id = "a-2"}]

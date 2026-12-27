@@ -1,13 +1,14 @@
 # The decision module (veta): a separable module
 
-> The module's design · specification [spec.md](spec.md) · records [records.md](records.md) · decisions: ADR 0001
-> (to be written) — D01 (a separable module with its own contract), D02 (the decision point), D03 (the levels of
+> The module's design · specification [spec.md](spec.md) · records [records.md](records.md) · decisions:
+> [ADR 0001](adr/0001-the-decision-module.md) — D01 (a separable module with its own contract), D02 (the decision point), D03 (the levels of
 > the material), D04 (the bundle), D05 (several deciders, the rule always holds), D06 (the review cycle and its
-> policy), D07 (a change is judged by a test, not a margin).
+> policy), D07 (a change is judged by a test, not a margin), D08 (cases live at the artifact), D09 (one ask, one decision),
+> D10 (the rank of labels), D11 (a decider sees what the point reads), D12 (the limits of an ask and a session).
 > Decisions recorded at the artifact where they are made, supervision, the retrospective and replay on finished
 > work: [records](records.md).
 >
-> This file describes the module as it stands. How it is laid out and kept apart from its hosts is in the
+> This file describes the whole design, part of which is not built yet (§10). How it is laid out and kept apart from its hosts is in the
 > [README](../README.md).
 
 ## 1. The problem
@@ -65,6 +66,9 @@ them at the boundary.
   "schema": "veta.ask",
   "ask_id": "a-7f3c2e",
   "point": "report.is_defect",
+  "artifact": "forge:PR-41",
+  "subject": "finding:9c1e",
+  "session": "s-2291",
   "case": {
     "text": "The loop reads the file twice when the cache is cold …",
     "features": {"severity": 3, "lines_touched": 12},
@@ -75,14 +79,24 @@ them at the boundary.
 }
 ```
 
-- `ask_id` is the host's; it is the join key for the outcome. Absent, the module makes one and returns it.
+- `ask_id` is the host's; it is the join key for the outcome. Absent, the module makes one and returns it. **One
+  `ask_id` is one ask of one point**: an id the journal already holds is refused with `veta.error`, before any decider is called, so an outcome
+  always finds exactly one answer. The id is checked again under the lock (§5.3) as the line is written: of two parallel
+  asks with one id, the second is refused.
 - `case` is what the deciders see: `text` for the lexical, embedding and LLM deciders, `features` (numbers)
-  for linear, probabilistic, neural and mathematical models, `facts` (flat strings) for rules. A point
-  declares which of the three it reads; the others are ignored, not refused.
-- `budget` caps the remote challengers of this ask; the session's budget is the host's config (§4).
+  for linear, probabilistic, neural and mathematical models and for a `threshold` rule, `facts` (flat strings) for
+  rules. A point declares which of the three it reads (`reads`, §5.1); the others are not refused, and **no decider
+  receives them**.
+- `budget` caps the remote calls of this ask; the session's budget is the host's config (§4).
+- `session` (optional) names the host's session. Asks that carry one name share one session budget, across processes
+  (§5.3).
 - `artifact` (optional) is the host's pointer to where the case and its result can be found later — a commit, a
   session and its turn, a pull request, a backtest's data window. The journal keeps it (a pointer, not the
   case), so a labeller can find the outcome when the caller never sends one (§6.1).
+- `subject` (optional) names what was asked about within the artifact, when a point is asked several times on one: a
+  review finding's fingerprint, a candidate repository. It is a key that survives the next round
+  ([records](records.md) §2). An artifact and a subject together make one case; an ask without an `artifact` is a case
+  of its own (§6.2).
 
 ### 3.2 Answer
 
@@ -109,7 +123,7 @@ them at the boundary.
 - `answered_by` names the decider, the model and the parameters version that produced it; `rule_answer` is always
   there, so a host can see when the champion overrode the rule.
 - `deciders` lists every decider that ran or was skipped, with its status — `ok`, `deferred` (failed this
-  ask), `skipped` (budget, sampling, circuit open) — so a score is never built on a hidden sample.
+  ask), `skipped` (budget, sampling, circuit open, the shadow limit) — so a score is never built on a hidden sample.
 
 ### 3.3 Outcome
 
@@ -117,10 +131,14 @@ them at the boundary.
 {"schema": "veta.outcome", "ask_id": "a-7f3c2e", "label": "yes", "source": "gate"}
 ```
 
-`source` is who labelled it: `owner`, `gate`, `verifier` (an external check the host trusts — a test run,
+`source` is who labelled it: `owner`, `gate`, `outcome:<rule>` (inferred from what happened later, [records](records.md) §5), `verifier` (an external check the host trusts — a test run,
 a backtest, a statistical test), or `delegate` (evidence, never a promoter). A numeric point's outcome
 carries the observed `value`; the review scores the answer against it. An optional `labeller` names the
 program or session that found a late label (§6.1).
+
+A label that does not fit the answer type of its ask's point — `true` where the point answers `yes` or `no` — is
+refused with `veta.error` and not stored, so the host learns of it at once. An outcome whose ask is not in the journal
+is accepted unchecked: it may come from another checkout.
 
 ### 3.4 Errors
 
@@ -146,9 +164,12 @@ shipped = "<the host's shipped points>"   # read-only
 project = "veta/accepted"                 # committed
 user    = "~/.local/share/example-host/veta/accepted"   # carried across this host's projects
 
-[budget]                                  # per session, for remote challengers
+[budget]                                  # per session, for remote calls
 calls = 20
 tokens = 200000
+
+[shadow]
+time_s = 10                               # the longest an ask waits for all its challengers together
 
 [points]
 files = ["veta/points.toml"]              # added to the shipped and user points
@@ -199,8 +220,8 @@ command = ["python3", "models/garch.py"]
 [point."report.is_defect"]
 question = "Is this report a real defect?"
 answer   = {type = "choice", values = ["yes", "no"]}
-reads    = ["text", "facts"]
-rule     = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}
+reads    = ["text", "features"]   # what any decider receives; absent: all three
+rule     = {kind = "threshold", feature = "severity", at_least = 3, then = "yes", else = "no"}
 deciders = ["knn-lexical:default", "llm:large", "decider:flash"]
 champion = "rule"
 policy   = "auto"            # auto · propose
@@ -212,6 +233,15 @@ sampling = {local = 1.0, remote = 0.1}
 **Answer types:** `choice` (one of a closed set), `binary`, `number` (an estimate with an interval),
 `probability`, `ranking` (an order of given items). A decider declares which types it can answer; a point is
 refused at load when a named decider cannot answer its type.
+
+**`reads` is a boundary, not a hint.** Every decider — the rule, a built-in, a process, a service, an LLM — receives
+only the declared fields of the case. What a `process`, an `http` service or a `library` object is sent is `schema`,
+`ask_id`, `point`, `want` and the case so reduced; `artifact`, `subject`, `session`, `budget` and unknown fields stay
+in the module. So a field a point leaves out never reaches a remote model.
+
+A point whose rule or decider needs an undeclared field is refused at load: a `match` or `table` rule needs `facts`, a
+lexical kNN needs `text`, and a `threshold` rule, which looks its name up in `features` and then in `facts`, needs at
+least one of them and looks only in what is declared.
 
 **The rule** is data, not code: a small closed set of rule kinds (`threshold`, `match`, `table`, `constant`,
 `order`) the module interprets. A rule no kind expresses is written as a model of kind `math` behind the
@@ -256,12 +286,39 @@ The champion answers every ask; the rule is the champion until something beats i
 the local ones on every ask, the remote ones at the point's sampling rate and within the ask's and the
 session's budget. A down, unconfigured or silent decider leaves the point where its rule puts it.
 
+**An ask waits for its challengers, up to one limit.** `[shadow] time_s` (default 10, a positive number) bounds all of
+them together:
+
+- The champion is called first and is bounded by its own timeout only. The limit's clock starts after it; the
+  challengers follow in declared order. A built-in decider is exempt: it always runs.
+- A challenger whose turn comes after the limit is `skipped`, reason `shadow time limit`. It charges nothing and does
+  not touch the circuit-breaker. This check comes after sampling and before the breaker and the budget.
+- A challenger still running when the limit ends is cut off and `deferred`, with the same reason. It is a failure like
+  a timeout: the call stays charged and the breaker counts it, so a hanging model is paused rather than taking the
+  whole limit on every ask. A model's own shorter timeout is `timeout`, as before.
+- A `library` object runs in the host's process and is not cut off; the limit only keeps the next one from starting.
+
+**A session** is what the ask's `session` names: its counters are kept in `local`, so the budget holds for a host that
+starts a new process for every ask. Without the field a session is the life of one `Engine`, and nothing is stored.
+
+- **The store** is `<local>/sessions.json`, one canonical JSON object
+  `{"<session>": {"calls": N, "tokens": N, "time": <seconds of the last charge>}}`, replaced atomically. An entry with no charge for
+  seven days is dropped at the next write.
+- **A charge is made under a lock**: the budget is checked and the call counted in one step, before the call starts, so
+  parallel processes cannot both take the last call. Its tokens are added when it returns.
+- **The lock** is the file `<local>/lock`, created exclusively, held only while a file is read and written and never
+  during a call. One older than ten seconds is left by a crash and is taken over.
+
 ### 5.4 The journal
 
-One JSON line per ask in the `local` store: `ask_id · point · state_hash · each decider's answer and status · the
-answer used · the champion · the parameters version`. The case itself is never stored — its hash is the join key
-to the case record at the artifact (§6.3). Outcome
-lines join by `ask_id`.
+One JSON line per ask in the `local` store: `ask_id · point · artifact · subject · case_hash · state_hash · each
+decider's answer and status · the answer used · the champion · the parameters version`. Outcome lines join by
+`ask_id`. Two hashes answer two questions:
+
+- **`case_hash` — what was judged**: the case as the ask carried it. The case itself is never stored; this hash ties a
+  label to it (§6.3).
+- **`state_hash` — what judged it**: the point's definition, its models' configuration and their parameters versions.
+  Changing a threshold changes this one and leaves every case comparable.
 
 ## 6. The review cycle — how it learns
 
@@ -281,8 +338,9 @@ Learning is a cycle the developer controls: **accumulate → review → apply**.
      ADR 0001/D06). Applied, it leaves one short notice: *point, old → new, the numbers*.
    - `propose` — the default and the only policy of a hand-written point: a proposal with an id is written; the
      developer accepts it by id.
-4. **Remind.** A host asks `veta status`; a point whose material has grown past its threshold with an
-   undecided proposal yields one line. How the host shows it is the host's.
+4. **Remind.** A host asks `veta status`; a point whose material has grown past its threshold since its last review,
+   **or** that has an undecided proposal, yields one line with the command to run. How the host shows it is the host's.
+   The command comes with the review cycle, which it points to.
 
 Every applied change is a new **parameters version** in the store its scope names; the previous one is kept,
 and `veta rollback <point>` restores it.
@@ -296,8 +354,14 @@ the host decides which verifiers it trusts, in its configuration.
 A caller often answers its own question and moves on without sending the outcome. Those asks are not lost: the
 module lists them, and something outside it finds their outcomes later.
 
-- **`veta pending [<point>]`** prints one `veta.pending` line per unlabelled ask: `ask_id`, `point`, `artifact`,
-  the answer used and the state hash.
+- **`veta pending [<point>]`** prints one `veta.pending` line per unlabelled ask: in the
+  journal's order; `artifact` and `subject` are left out when the ask had none, and an unknown point is a `veta.error`:
+
+  ```json
+  {"schema": "veta.pending", "ask_id": "a-7f3c2e", "point": "report.is_defect", "artifact": "forge:PR-41",
+   "subject": "finding:9c1e", "answer": "yes", "case_hash": "sha256:ab12…"}
+  ```
+
 - **A labeller** is any program or session outside the module — a utility, a scheduled script, an agent session —
   that reads the pending list, looks each ask up through its `artifact` (a gate's log, the git history, a backtest
   on data the answer did not see) and writes `veta.outcome` lines with its `source` and its `labeller` name.
@@ -305,15 +369,21 @@ module lists them, and something outside it finds their outcomes later.
 - **A label counts by its source.** A deterministic check the configuration trusts writes `verifier` and can
   promote; an agent session that infers a label writes `delegate` — evidence in the review report, never a
   promoter (§6, [spec](spec.md) R9.1) — until the owner confirms it as `owner`.
-- **Late and repeated outcomes.** An outcome joins its ask whenever it comes. A second one for the same ask from
-  a stronger source replaces the weaker (`owner` > `verifier` > `gate` > `delegate`); two trusted sources that
-  disagree mark the ask *disputed*, and the review leaves it out and lists it.
-- An ask with neither a `artifact` nor a stored case can be labelled only by its caller.
+- **Late and repeated outcomes.** An outcome joins its ask whenever it comes; of several from one source the newest
+  counts. Between sources:
+  - **`owner` always wins**, over a gate and a trusted verifier too: it is how a wrong check is corrected. The review
+    lists every trusted label an owner's one overrode.
+  - **`verifier` (trusted) and `gate` are equals.** When they disagree the ask is *disputed*: the review leaves it out
+    and lists it, until an `owner` label settles it.
+  - **`outcome:<rule>`** ([records](records.md) §5), then **`delegate`**, are evidence below them and never promote; so
+    is a verifier the configuration does not trust.
+- An ask with neither an `artifact` nor a stored case can be labelled only by its caller.
 
 ### 6.2 The test — when a change beats the champion
 
 A change is judged on the paired answers of the champion and the change on the same holdout cases — the temporal
-holdout of [records](records.md) §9, one case per artifact and point. Two versions that answer
+holdout of [records](records.md) §9, one case per artifact, subject and point (an ask without an artifact is its own case). Findings of one change are still not
+fully independent of each other; counting them apart is accepted for the material it gives. Two versions that answer
 alike on every case propose nothing. The test replaces a margin and a minimum count; cost and availability are
 still scored beside it (step 2), and the report gives them with the test.
 
@@ -349,32 +419,31 @@ still scored beside it (step 2), and the report gives them with the test.
 
 ### 6.3 Where cases live — at the artifact, in the host's tracker
 
-A labelled case is one past decision: the point, what the deciders saw (the state, or its hash), the answer used, and
+A labelled case is one past decision: the point, what the deciders saw (the case, or its hash), the answer used, and
 the label with its source. Cases are the module's most valuable material, and the easiest to duplicate. **A case is
 recorded once, where the work it judged is tracked — at its artifact in the host's task tracker — and nowhere else.**
 The repository holds no case.
 
 - **The carrier is the host's tracker, reached through the host.** The module writes and reads records through a
-  host-supplied *record store* with two operations — `write(artifact, record)` and `list(point, since)` — and knows
+  host-supplied *record store* with two operations — `write(artifact, record)` and `list(point)` — and knows
   nothing of the tracker behind it. The host implements it over whatever it tracks work in: a local backlog's detail
   file, an issue comment on a forge, a tracker's comment. A new tracker needs a new host adapter, not a module change.
 - **Three record kinds**, each one JSON object with a `schema` key, rendered for people beside it and never parsed back
   from the rendering ([records](records.md)):
-  - `veta.decision` — at ask time, when the point's policy records it: `ask_id`, `point`, `artifact`, the answer
-    used, `state_hash` (and the state itself only where the host's privacy rule allows it);
-  - `veta.outcome` — the label: `ask_id`, `point`, `artifact`, `label`, `source`, the labeller, `state_hash`;
+  - `veta.decision` — the trace, at ask time, when the point's policy records it; its shape is owned by
+    [records](records.md) §2 (the case itself only where the host's privacy rule allows it);
+  - `veta.outcome` — the label: `ask_id`, `point`, `artifact`, `subject`, `label`, `source`, the labeller,
+    `case_hash`;
   - `veta.case` — a case the owner adds or corrects by hand: the same fields, `source = "owner"`.
-- **Written once, superseded, never edited.** A later label for the same ask is a new record; the newest from the
-  strongest trusted source wins (§6.1), and the replaced ones are counted. An edited or deleted record drops out at the
+- **Written once, superseded, never edited.** A later label for the same ask is a new record; which one
+  counts is §6.1's, and the replaced ones are counted. An edited or deleted record drops out at the
   next harvest, and the harvest reports how many records it lost since the last one.
-- **A checksum per record** — `sha256:` and the first 16 hex digits over the record without its checksum, as
-  sorted-key compact UTF-8 JSON. It catches a hand edit, not a forgery; it is checked on the raw object, so a field a
+- **A checksum per record** — `sha256:` and the first 16 hex digits over the record without its checksum, as canonical JSON ([`schemas/README.md`](../schemas/README.md)). It catches a hand edit, not a forgery; it is checked on the raw object, so a field a
   newer writer adds still verifies. A record whose checksum fails, or that sits at another artifact than the one it
   names, is listed and never taken.
 - **Trust comes from the artifact, not from a list.** A label counts only from an author the host says may write the
   artifact (the host knows its tracker's permissions); anyone else's record is evidence, listed, never a label.
-- **The state hash ties a label to what was judged.** When the artifact's fields the decider saw change after the
-  label, the harvest marks the case *changed* and keeps it out of promotion until it is relabelled.
+- **The case hash ties a label to what was judged.** When any field of the case changes after the label, the harvest marks the case *changed* and keeps it out of promotion until it is relabelled.
 - **Harvest rebuilds, whole.** `veta harvest [<point>]` lists every record through the record store, verifies it, joins
   outcomes to decisions by `ask_id`, and writes the case cache in `local` atomically — no cursor, no incremental merge,
   and it is the only writer of the cache. A failed read keeps the previous cache.
@@ -429,14 +498,51 @@ parameters upward; the journal stores a hash** — ADR 0001 D03, D05, D06.
 | **D-ORCH-AUTO-VERIFY** | (c) the holdout gate always, a second opinion from another model family for high stakes | ADR 0001/D06 |
 | the module is separable, with a standard request and response, configured stores and its own registry of models | the owner's direction | ADR 0001/D01 |
 | **D-DM-TWIN** | (b) two implementations, Python and node, one contract and one conformance corpus — first answered (a), reversed: a host that runs from npm has no Python | ADR 0001/D01, [README](../README.md) |
-| **D-DM-PROMOTE-TEST** | (a) the exact McNemar test, `p < 0.05`, one case per artifact, Holm's correction over several challengers; no margin, no minimum count | §6.2; ADR 0001/D07 |
+| **D-DM-PROMOTE-TEST** | (a) the exact McNemar test, `p < 0.05`, one case per artifact (and subject, D-VETA-ASKID), Holm's correction over several challengers; no margin, no minimum count | §6.2; ADR 0001/D07 |
 | **D-DM-NUMERIC-TEST** | (a) a paired bootstrap of the error, the 95% interval below zero, the seed in the report | §6.2; ADR 0001/D07 |
 | **D-DM-REFIT-TEST** | (a) a new parameters version of the champion is a challenger and takes the same test, under `auto` and `propose` | §6.2; ADR 0001/D07 |
 | **D-DM-CALIBRATION-GUARD** | (a) a paired bootstrap of the Brier difference; an interval wholly above zero turns an `auto` change into a proposal | §6.2; ADR 0001/D07 |
 | **D-VETA-CASES** | (b), refined by the owner: no case is committed; a case or a decision used for learning is recorded at its artifact in the host's task tracker, reached through the host's adapter; the repository holds aggregates and the case-set hash | §6.3 |
 | **D-VETA-LEVELS** | the levels are `local` and `accepted` (English names, replacing the earlier Greek ones) | §4 |
+| **D-VETA-FIRSTRELEASE** | (a) the first release has no review cycle; hosts take the module from the repository's `main` branch, with no registry publication for now | §10 |
+| **D-VETA-STATEHASH** | (a) `case_hash` ties a label to its case; `state_hash` names the point, models and parameters that answered | §5.4, §6.3; ADR 0001/D09 |
+| **D-VETA-LABELRANK** | (a) `owner` always wins; a dispute is only between a trusted `verifier` and a `gate`; a `gate` promotes | §6.1; ADR 0001/D10 |
+| **D-VETA-STATUS** | (a) `veta status` comes with the review cycle; it reminds of grown material or of an undecided proposal | §6 |
+| **D-VETA-ASKID** | (a) one `ask_id` is one ask, a repeated one is refused; an optional `subject`, and a case is an artifact with its subject | §3.1, §6.2; ADR 0001/D09 |
+| **D-VETA-READS** | (a) a decider receives only the fields the point declares | §5.1; ADR 0001/D11 |
+| **D-VETA-SESSION** | (a) the ask may name its session, whose counters are kept in `local` | §5.3; ADR 0001/D12 |
+| **D-VETA-SHADOW** | (a) an ask waits for its challengers, up to one limit for all of them | §5.3; ADR 0001/D12 |
+| **D-VETA-LABELTYPE** | (a) a label that does not fit its point's answer type is refused when the ask is in the journal | §3.3; ADR 0001/D10 |
 | **D-DM-THRESHOLD-TEST** | (a) a threshold change is always a proposal with precision and recall and their intervals; the proposal names option (b) — a declared measure applied by `auto` — each time a person reviews it | §6.2; ADR 0001/D07 |
 
 ## 9. Open
 
-Restated decisions: ADR 0001 (to be written). 
+**Before the first review cycle is built:**
+
+- **Where the first material comes from.** Only a harvest writes the case cache, and it needs the host's record store;
+  the journal holds no case. What a host without one gathers can compare the deciders that already answered, and
+  cannot fit a new one.
+- **The first review has no split.** The temporal holdout starts at the last applied parameters version, and at first
+  there is none.
+- **Repeated testing.** Waiting for new material slows the growth of false promotions and does not stop it. Simulated
+  for two equal deciders that differ on 20% of cases, tested after every 40 labels on all labels so far: about 1% are promoted by the first test, 7% by the tenth, 9% by the twentieth.
+- **Remote challengers gather evidence slowly.** A challenger right on 80% of the disagreements needs about 23 of them
+  for 80% power; with disagreement on 20% of cases and a sampling rate of 0.1 that is about 1,150 labelled asks.
+- **Whether a published record may carry the case.** §6.3 allows it where the host's privacy rule does;
+  [records](records.md) §2 never does, and its shape has no field for it.
+- **Labels depend on the champion's answer.** Where a host drops what the champion rejected, no outcome ever comes,
+  and the champion's misses stay unseen.
+- **The test for `probability` and `ranking` points**, and how a case counts when a decider deferred on it.
+- **One random generator for both implementations**: without it the same seed gives two bootstrap intervals.
+- **What a hand-written point is.** It takes only `propose`, while the example of §5.1 declares `auto`.
+- **Where the configuration names** a point's material threshold and the verifiers the host trusts.
+
+## 10. Not built yet
+
+The behaviour that is built, all the first release needs, is pinned in [`schemas/README.md`](../schemas/README.md).
+Designed and not built:
+
+- **after the first release:** the review cycle with `veta review`, `status` and `rollback` (§6, §6.2), the `accepted`,
+  `models` and `shipped` stores (§4), the harvest and the record store (§6.3), the source `outcome:<rule>` (§3.3), the bundle ([ADR 0001](adr/0001-the-decision-module.md), D04),
+  the kinds `embedding`, `knn-embedding`, `linear` and `probabilistic` (§5.2), the rule kind `order` (§5.1), and
+  everything in [records](records.md).

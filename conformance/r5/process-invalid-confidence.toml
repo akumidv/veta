@@ -1,0 +1,40 @@
+# R5 — a confidence outside [0, 1] is deferred `invalid confidence`.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."ext:m"]
+kind = "external"
+adapter = "process"
+command = ["./fake.sh"]
+breaker = {failures = 100, pause_s = 60}
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:m"]
+champion = "ext:m"
+'''
+
+[files]
+"fake.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.answer","answer":"yes","confidence":1.5}'
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-1", answer = "no", answered_by = {decider = "rule", model = "rule", params = "default"}, deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "ext:m", status = "deferred", reason = "invalid confidence"}]},
+]
+expect_journal = [
+  {ask_id = "a-1", answer = "no", champion = "ext:m", answered_by = {decider = "rule"}, deciders = [{decider = "rule"}, {status = "deferred", reason = "invalid confidence"}]},
+]

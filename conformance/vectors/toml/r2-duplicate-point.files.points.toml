@@ -1,0 +1,3 @@
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}

@@ -1,0 +1,46 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[models.\"knn-lexical:default\"]\nkind = \"knn-lexical\"\n\n[point.\"report.is_defect\"]\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"constant\", value = \"no\"}\ndeciders = [\"knn-lexical:default\"]\nchampion = \"knn-lexical:default\"\n",
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"ask_id\":\"a-skip\",\"point\":\"report.is_defect\",\"case\":{\"text\":\"the loop reads the file twice\"}}"
+      ],
+      "exit": 0,
+      "expect": [
+        {
+          "schema": "veta.answer",
+          "ask_id": "a-skip",
+          "answer": "no",
+          "answered_by": {
+            "decider": "rule",
+            "model": "rule",
+            "params": "default"
+          },
+          "deciders": [
+            {
+              "decider": "rule",
+              "answer": "no",
+              "status": "ok"
+            },
+            {
+              "decider": "knn-lexical",
+              "status": "skipped",
+              "reason": "no labelled cases"
+            }
+          ]
+        }
+      ],
+      "expect_journal": [
+        {
+          "ask_id": "a-skip",
+          "answer": "no",
+          "champion": "knn-lexical:default",
+          "answered_by": {
+            "decider": "rule"
+          }
+        }
+      ]
+    }
+  ]
+}

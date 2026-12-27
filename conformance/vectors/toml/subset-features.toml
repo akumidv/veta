@@ -1,0 +1,48 @@
+# comment line
+title = "basic \" \\ \n \t \r \b \f \u00e9 \U0001F600 end"
+literal = 'C:\path\no-escape'
+multi-basic = """
+line1
+line2 \
+   continued"""
+multi-literal = '''
+first
+second'''
+empty-multi = """"""
+quote-end = """ends with a quote""""
+int = 1_000
+neg = -42
+plus = +7
+float1 = 3.14
+float2 = 1e3
+float3 = -2.5E-2
+float4 = 0.00001
+bool1 = true
+bool2 = false
+array = [1, 2, 3,]
+nested-array = [[1, 2], ["a", "b"]]
+multiline-array = [
+  "x",  # comment inside
+  "y",
+]
+inline = {a = 1, b = "two", c = {d = true}}
+dotted.a.b = 7
+"quoted key" = 1
+'literal key' = 2
+"quoted.dotted".x = 3
+
+[server]
+host = "localhost"
+ports = [80, 443]
+
+[server."alpha.beta"]
+x = 1
+
+[[products]]
+name = "p1"
+
+[[products]]
+name = "p2"
+
+[points]
+files = ["points.toml"]

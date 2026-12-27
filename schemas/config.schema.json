@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veta/schemas/config.schema.json",
+  "title": "veta.config",
+  "type": "object",
+  "properties": {
+    "schema": { "const": "veta.config" },
+    "stores": {
+      "type": "object",
+      "properties": {
+        "local": { "type": "string" },
+        "models": { "type": "string" },
+        "shipped": { "type": "string" },
+        "accepted": { "type": "object" }
+      },
+      "required": ["local"]
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "calls": { "type": "integer", "minimum": 0 },
+        "tokens": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "points": {
+      "type": "object",
+      "properties": {
+        "files": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "point": { "type": "object" },
+    "models": { "type": "object" }
+  },
+  "required": ["schema", "stores"],
+  "$defs": {
+    "model": {
+      "type": "object",
+      "properties": { "kind": { "type": "string" } },
+      "required": ["kind"]
+    }
+  }
+}

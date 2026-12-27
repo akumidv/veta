@@ -1,0 +1,17 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[point.\"p.choice\"]\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"constant\", value = \"yes\"}\ndeciders = [\"ghost:1\"]\n",
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"point\":\"p.choice\",\"case\":{}}"
+      ],
+      "exit": 2,
+      "expect": [
+        {
+          "schema": "veta.error"
+        }
+      ]
+    }
+  ]
+}

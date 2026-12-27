@@ -1,0 +1,30 @@
+# R1 — the scan for a repeated ask_id skips a line that does not parse and still finds the id after it.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+'''
+
+[files]
+"r/journal.jsonl" = '''
+this line does not parse
+{"answer":"yes","answered_by":{"decider":"rule","model":"rule","params":"default"},"ask_id":"a-old","case_hash":"sha256:0000000000000000","champion":"rule","deciders":[{"answer":"yes","cost":{"ms":0},"decider":"rule","status":"ok"}],"point":"p.choice","schema":"veta.journal","state_hash":"sha256:0000000000000000","time":"2026-01-01T00:00:00Z"}
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-old","point":"p.choice","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-new","point":"p.choice","case":{}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.error", ask_id = "a-old", error = "repeated ask_id: a-old"},
+  {schema = "veta.answer", ask_id = "a-new", answer = "yes"},
+]

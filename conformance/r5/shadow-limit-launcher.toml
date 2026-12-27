@@ -1,0 +1,37 @@
+# R5 — the [launcher] command of a challenger is cut off by the shadow limit, long before its own timeout_s.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[shadow]
+time_s = 0.3
+
+[launcher]
+command = ["./sleep.sh"]
+
+[models."llm:fake"]
+kind = "llm"
+target = "fake-1"
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["llm:fake"]
+sampling = {remote = 1}
+'''
+
+[files]
+"sleep.sh" = '''
+#!/bin/sh
+exec sleep 5
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{}}']
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "llm:fake", status = "deferred", reason = "shadow time limit"}]},
+]

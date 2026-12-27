@@ -1,0 +1,20 @@
+{
+  "config": "schema = \"veta.config\"\n\n[stores]\nlocal = \"r\"\n\n[points]\nfiles = [\"points.toml\"]\n\n[point.\"p.choice\"]\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"constant\", value = \"yes\"}\n",
+  "files": {
+    "points.toml": "[point.\"p.choice\"]\nanswer = {type = \"choice\", values = [\"yes\", \"no\"]}\nrule = {kind = \"constant\", value = \"no\"}\n"
+  },
+  "step": [
+    {
+      "command": "ask",
+      "stdin": [
+        "{\"schema\":\"veta.ask\",\"point\":\"p.choice\",\"case\":{}}"
+      ],
+      "exit": 2,
+      "expect": [
+        {
+          "schema": "veta.error"
+        }
+      ]
+    }
+  ]
+}

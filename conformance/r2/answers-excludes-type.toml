@@ -1,0 +1,37 @@
+# R2.4 — a model's `answers` list that lacks the point's type is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."ext:m"]
+kind = "external"
+adapter = "process"
+command = ["./fake.sh"]
+answers = ["choice"]
+
+[point."p.n"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 1}
+deciders = ["ext:m"]
+champion = "ext:m"
+'''
+
+[files]
+"fake.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.answer","answer":1}'
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.error"},
+]

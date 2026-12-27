@@ -1,0 +1,46 @@
+# R5 — a challenger whose own timeout_s is shorter than the time left stays `timeout`, and the next challenger
+# still has the rest.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[shadow]
+time_s = 5
+
+[models."ext:slow"]
+kind = "external"
+adapter = "process"
+command = ["./sleep.sh"]
+timeout_s = 0.3
+
+[models."ext:fast"]
+kind = "external"
+adapter = "process"
+command = ["./yes.sh"]
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:slow", "ext:fast"]
+'''
+
+[files]
+"sleep.sh" = '''
+#!/bin/sh
+exec sleep 5
+'''
+"yes.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.answer","answer":"yes"}'
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{}}']
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "ext:slow", status = "deferred", reason = "timeout"}, {model = "ext:fast", status = "ok", answer = "yes"}]},
+]

@@ -1,0 +1,39 @@
+# R5 — an http challenger is cut off by the shadow limit, long before its own timeout_s.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[shadow]
+time_s = 0.3
+
+[models."h:1"]
+kind = "external"
+adapter = "http"
+url = "http://127.0.0.1:{port}/ask"
+timeout_s = 5
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["h:1"]
+sampling = {remote = 1}
+'''
+
+[server]
+
+[[server.response]]
+status = 200
+delay_s = 1.5
+body = '{"schema":"veta.answer","answer":"yes"}'
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{}}',
+]
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "deferred", reason = "shadow time limit"}]},
+]

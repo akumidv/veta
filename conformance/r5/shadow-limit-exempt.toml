@@ -1,0 +1,64 @@
+# R5 — the champion and builtin deciders are exempt from the shadow limit, and the clock starts after the
+# champion's call: a champion slower than time_s answers, the challenger after it still has its time; once a
+# sleeper spends it, the lexical kNN still runs.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[shadow]
+time_s = 0.6
+
+[models."ext:champ"]
+kind = "external"
+adapter = "process"
+command = ["./late.sh"]
+
+[models."ext:fast"]
+kind = "external"
+adapter = "process"
+command = ["./yes.sh"]
+
+[models."ext:slow"]
+kind = "external"
+adapter = "process"
+command = ["./sleep.sh"]
+
+[models."knn-lexical:default"]
+kind = "knn-lexical"
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:champ", "ext:fast", "ext:slow", "knn-lexical:default"]
+champion = "ext:champ"
+'''
+
+[files]
+"late.sh" = '''
+#!/bin/sh
+cat >/dev/null
+sleep 0.9
+printf '%s\n' '{"schema":"veta.answer","answer":"yes"}'
+'''
+"yes.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.answer","answer":"yes"}'
+'''
+"sleep.sh" = '''
+#!/bin/sh
+exec sleep 5
+'''
+"r/cases/p.t.jsonl" = '''
+{"case_hash":"sha256:0000000000000000","text":"alpha","label":"yes","source":"gate"}
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"alpha"}}']
+expect = [
+  {schema = "veta.answer", answer = "yes", answered_by = {model = "ext:champ"}, deciders = [{decider = "rule"}, {model = "ext:champ", status = "ok"}, {model = "ext:fast", status = "ok"}, {model = "ext:slow", status = "deferred", reason = "shadow time limit"}, {model = "knn-lexical:default", status = "ok", answer = "yes"}]},
+]

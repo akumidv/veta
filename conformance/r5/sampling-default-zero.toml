@@ -1,0 +1,35 @@
+# R4.1, R5.1 — a remote challenger is not called by default (sampling.remote = 0): skipped `sampling`.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."h:s"]
+kind = "external"
+adapter = "http"
+url = "http://127.0.0.1:{port}/ask"
+timeout_s = 5
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["h:s"]
+'''
+
+[server]
+
+[[server.response]]
+status = 200
+body = '{"schema":"veta.answer","answer":"yes"}'
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "h:s", status = "skipped", reason = "sampling"}]},
+]

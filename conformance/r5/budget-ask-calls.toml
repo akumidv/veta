@@ -1,0 +1,45 @@
+# R5.1 — an ask's budget of one call: the first remote challenger is called, the second is skipped `over budget`.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."h:1"]
+kind = "external"
+adapter = "http"
+url = "http://127.0.0.1:{port}/ask"
+timeout_s = 5
+
+[models."h:2"]
+kind = "external"
+adapter = "http"
+url = "http://127.0.0.1:{port}/ask"
+timeout_s = 5
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["h:1", "h:2"]
+sampling = {remote = 1}
+'''
+
+[server]
+
+[[server.response]]
+status = 200
+body = '{"schema":"veta.answer","answer":"yes"}'
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"},"budget":{"calls":1}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", answer = "no", deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "h:1", status = "ok", answer = "yes"}, {decider = "external", model = "h:2", status = "skipped", reason = "over budget"}]},
+]
+expect_journal = [
+  {ask_id = "a-1", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}, {model = "h:2", status = "skipped", reason = "over budget"}]},
+]

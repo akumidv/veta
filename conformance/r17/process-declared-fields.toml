@@ -1,0 +1,46 @@
+# R17 — the sent ask of a process decider is {schema, ask_id, point, reduced case, want?} and nothing else: the
+# script answers "yes" only when its stdin is exactly that line. case_hash still hashes the case as received.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."ext:m"]
+kind = "external"
+adapter = "process"
+command = ["./echo.sh"]
+
+[point."p.f"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:m"]
+champion = "ext:m"
+reads = ["features"]
+'''
+
+[files]
+"echo.sh" = '''
+#!/bin/sh
+input=$(cat)
+answer=no
+case "$input" in
+  '{"ask_id":"a-1","case":{"features":{"f":"SEEN"}},"point":"p.f","schema":"veta.ask"}'|\
+  '{"ask_id":"a-2","case":{"features":{"f":"SEEN"}},"point":"p.f","schema":"veta.ask","want":{"explain":true}}') answer=yes ;;
+esac
+printf '{"schema":"veta.answer","answer":"%s"}\n' "$answer"
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.f","case":{"text":"LEAKTEXT","features":{"f":"SEEN"},"facts":{"k":"LEAKFACT"},"other":"LEAKOTHER"},"artifact":"LEAKARTIFACT","subject":"LEAKSUBJECT","session":"LEAKSESSION","priority":"LEAKEXTRA","budget":{"calls":5}}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.f","case":{"text":"LEAKTEXT","features":{"f":"SEEN"},"facts":{"k":"LEAKFACT"},"other":"LEAKOTHER"},"artifact":"LEAKARTIFACT","subject":"LEAKSUBJECT","session":"LEAKSESSION","priority":"LEAKEXTRA","budget":{"calls":5},"want":{"explain":true}}',
+]
+exit = 0
+expect = [
+  {ask_id = "a-1", answer = "yes"},
+  {ask_id = "a-2", answer = "yes"},
+]
+expect_journal = [{ask_id = "a-1", case_hash = "sha256:70058e919a6e88d7", subject = "LEAKSUBJECT"}, {ask_id = "a-2", case_hash = "sha256:70058e919a6e88d7"}]

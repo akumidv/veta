@@ -1,0 +1,21 @@
+# R5 — [shadow] time_s given as a string is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[shadow]
+time_s = "10"
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","point":"p.t","case":{}}']
+exit = 2
+expect = [{schema = "veta.error", error = "[shadow]: time_s must be a positive number"}]

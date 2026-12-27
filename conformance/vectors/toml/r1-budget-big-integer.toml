@@ -1,0 +1,27 @@
+# R1 — an integer literal beyond 2^53 is refused at the JSON boundary in both
+# implementations, wherever it sits: here in budget.calls, a field that is never
+# hashed. The next, ordinary ask still answers and journals.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "threshold", fact = "severity", at_least = 3, then = "yes", else = "no"}
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-bud","point":"p.choice","case":{},"budget":{"calls":9007199254740993}}',
+  '{"schema":"veta.ask","ask_id":"a-ok","point":"p.choice","case":{"features":{"severity":4}}}',
+]
+exit = 2
+expect = [
+  {schema = "veta.error"},
+  {schema = "veta.answer", ask_id = "a-ok", answer = "yes"},
+]
+expect_journal = [{ask_id = "a-ok", answer = "yes"}]

@@ -1,0 +1,100 @@
+# R6 — an outcome for a journaled ask is checked against the point's type before anything is written: each misfit
+# is refused and stores nothing (every ask stays pending).
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+
+[point."p.binary"]
+answer = {type = "binary"}
+rule = {kind = "constant", value = true}
+
+[point."p.number"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 3.5}
+
+[point."p.probability"]
+answer = {type = "probability"}
+rule = {kind = "constant", value = 0.7}
+
+[point."p.ranking"]
+answer = {type = "ranking", items = ["a", "b"]}
+rule = {kind = "constant", value = ["a", "b"]}
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-choice","point":"p.choice","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-binary","point":"p.binary","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-number","point":"p.number","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-probability","point":"p.probability","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-ranking","point":"p.ranking","case":{}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-choice"},
+  {schema = "veta.answer", ask_id = "a-binary"},
+  {schema = "veta.answer", ask_id = "a-number"},
+  {schema = "veta.answer", ask_id = "a-probability"},
+  {schema = "veta.answer", ask_id = "a-ranking"},
+]
+
+[[step]]
+command = "outcome"
+stdin = [
+  '{"schema":"veta.outcome","ask_id":"a-choice","label":"maybe","source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-choice","label":true,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-choice","value":1,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-choice","label":"yes","value":1,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-binary","label":"yes","source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-binary","label":1,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-binary","value":1,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-number","label":"3","source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-number","label":true,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-probability","label":1.5,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-probability","label":"0.5","source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-probability","value":1.5,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-probability","value":-0.1,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-ranking","label":["a"],"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-ranking","label":["a","a"],"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-ranking","label":"a","source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-ranking","value":1,"source":"gate"}',
+]
+exit = 2
+expect = [
+  {schema = "veta.error", ask_id = "a-choice", error = "label does not fit type choice"},
+  {schema = "veta.error", ask_id = "a-choice", error = "label does not fit type choice"},
+  {schema = "veta.error", ask_id = "a-choice", error = "value does not fit type choice"},
+  {schema = "veta.error", ask_id = "a-choice", error = "value does not fit type choice"},
+  {schema = "veta.error", ask_id = "a-binary", error = "label does not fit type binary"},
+  {schema = "veta.error", ask_id = "a-binary", error = "label does not fit type binary"},
+  {schema = "veta.error", ask_id = "a-binary", error = "value does not fit type binary"},
+  {schema = "veta.error", ask_id = "a-number", error = "label does not fit type number"},
+  {schema = "veta.error", ask_id = "a-number", error = "label does not fit type number"},
+  {schema = "veta.error", ask_id = "a-probability", error = "label does not fit type probability"},
+  {schema = "veta.error", ask_id = "a-probability", error = "label does not fit type probability"},
+  {schema = "veta.error", ask_id = "a-probability", error = "value does not fit type probability"},
+  {schema = "veta.error", ask_id = "a-probability", error = "value does not fit type probability"},
+  {schema = "veta.error", ask_id = "a-ranking", error = "label does not fit type ranking"},
+  {schema = "veta.error", ask_id = "a-ranking", error = "label does not fit type ranking"},
+  {schema = "veta.error", ask_id = "a-ranking", error = "label does not fit type ranking"},
+  {schema = "veta.error", ask_id = "a-ranking", error = "value does not fit type ranking"},
+]
+
+[[step]]
+command = "pending"
+exit = 0
+expect = [
+  {schema = "veta.pending", ask_id = "a-choice"},
+  {schema = "veta.pending", ask_id = "a-binary"},
+  {schema = "veta.pending", ask_id = "a-number"},
+  {schema = "veta.pending", ask_id = "a-probability"},
+  {schema = "veta.pending", ask_id = "a-ranking"},
+]

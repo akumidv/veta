@@ -1,0 +1,19 @@
+# R2.2 — a point naming a model the registry lacks is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+deciders = ["ghost:1"]
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","point":"p.choice","case":{}}']
+exit = 2
+expect = [{schema = "veta.error"}]

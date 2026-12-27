@@ -1,0 +1,69 @@
+# R6 — a label or value that fits its point's type is accepted; a probability point also takes a boolean (the event
+# it estimated) as label; an unknown ask_id is accepted unchecked.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+
+[point."p.binary"]
+answer = {type = "binary"}
+rule = {kind = "constant", value = true}
+
+[point."p.number"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 3.5}
+
+[point."p.probability"]
+answer = {type = "probability"}
+rule = {kind = "constant", value = 0.7}
+
+[point."p.ranking"]
+answer = {type = "ranking", items = ["a", "b"]}
+rule = {kind = "constant", value = ["a", "b"]}
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-choice","point":"p.choice","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-binary","point":"p.binary","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-number","point":"p.number","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-probability","point":"p.probability","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-ranking","point":"p.ranking","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-prob2","point":"p.probability","case":{}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-choice"},
+  {schema = "veta.answer", ask_id = "a-binary"},
+  {schema = "veta.answer", ask_id = "a-number"},
+  {schema = "veta.answer", ask_id = "a-probability"},
+  {schema = "veta.answer", ask_id = "a-ranking"},
+  {schema = "veta.answer", ask_id = "a-prob2"},
+]
+
+[[step]]
+command = "outcome"
+stdin = [
+  '{"schema":"veta.outcome","ask_id":"a-choice","label":"no","source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-binary","label":false,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-number","label":2,"value":2.5,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-probability","label":true,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-ranking","label":["b","a"],"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-prob2","label":0.25,"value":1,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-unknown","label":"anything","source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-unknown2","value":7,"source":"gate"}',
+]
+exit = 0
+expect = []
+
+[[step]]
+command = "pending"
+exit = 0
+expect = []

@@ -1,0 +1,60 @@
+# R5 — [shadow] time_s bounds all challengers together: the first sleeper is deferred `shadow time limit`, the
+# next is skipped with the same reason. With failures = 1 the next run shows what the breaker counted: the first
+# is open, the second is not (it is called, and cut off in its turn).
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[shadow]
+time_s = 0.5
+
+[models."ext:c1"]
+kind = "external"
+adapter = "process"
+command = ["./sleep.sh"]
+breaker = {failures = 1, pause_s = 60}
+
+[models."ext:c2"]
+kind = "external"
+adapter = "process"
+command = ["./sleep.sh"]
+breaker = {failures = 1, pause_s = 60}
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:c1", "ext:c2"]
+'''
+
+[files]
+"sleep.sh" = '''
+#!/bin/sh
+exec sleep 5
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{}}']
+expect = [
+  {schema = "veta.answer", answer = "no", deciders = [{decider = "rule", status = "ok"}, {model = "ext:c1", status = "deferred", reason = "shadow time limit"}, {model = "ext:c2", status = "skipped", reason = "shadow time limit"}]},
+]
+expect_journal = [
+  {ask_id = "a-1", deciders = [{decider = "rule"}, {status = "deferred", reason = "shadow time limit"}, {status = "skipped", reason = "shadow time limit"}]},
+]
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-2","point":"p.t","case":{}}']
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "ext:c1", status = "skipped", reason = "circuit open"}, {model = "ext:c2", status = "deferred", reason = "shadow time limit"}]},
+]
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-3","point":"p.t","case":{}}']
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "ext:c1", status = "skipped", reason = "circuit open"}, {model = "ext:c2", status = "skipped", reason = "circuit open"}]},
+]

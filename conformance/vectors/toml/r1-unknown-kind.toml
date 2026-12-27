@@ -1,0 +1,18 @@
+# R1.2 — an unknown kind is refused with veta.error and exit 2.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.question","point":"p.choice","case":{}}']
+exit = 2
+expect = [{schema = "veta.error"}]

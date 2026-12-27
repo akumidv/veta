@@ -1,0 +1,57 @@
+# R5.1 — a session name is data: __proto__ and constructor are keys like any other.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[budget]
+calls = 1
+
+[models."h:1"]
+kind = "external"
+adapter = "http"
+url = "http://127.0.0.1:{port}/ask"
+timeout_s = 5
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["h:1"]
+sampling = {remote = 1}
+'''
+
+[server]
+
+[[server.response]]
+status = 200
+body = '{"schema":"veta.answer","answer":"yes"}'
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{},"session":"__proto__"}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.t","case":{},"session":"__proto__"}',
+  '{"schema":"veta.ask","ask_id":"a-3","point":"p.t","case":{},"session":"constructor"}',
+  '{"schema":"veta.ask","ask_id":"a-4","point":"p.t","case":{},"session":"constructor"}',
+]
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "skipped", reason = "over budget"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "skipped", reason = "over budget"}]},
+]
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-5","point":"p.t","case":{},"session":"__proto__"}',
+  '{"schema":"veta.ask","ask_id":"a-6","point":"p.t","case":{},"session":"constructor"}',
+  '{"schema":"veta.ask","ask_id":"a-7","point":"p.t","case":{},"session":"toString"}',
+]
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "skipped", reason = "over budget"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "skipped", reason = "over budget"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}]},
+]

@@ -1,0 +1,49 @@
+# R6 — the check reads the journal: a broken line is skipped, the last line with the id decides the point, and a
+# point no longer configured is accepted unchecked.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+
+[point."p.binary"]
+answer = {type = "binary"}
+rule = {kind = "constant", value = true}
+
+[point."p.number"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 3.5}
+
+[point."p.probability"]
+answer = {type = "probability"}
+rule = {kind = "constant", value = 0.7}
+
+[point."p.ranking"]
+answer = {type = "ranking", items = ["a", "b"]}
+rule = {kind = "constant", value = ["a", "b"]}
+'''
+
+[files]
+"r/journal.jsonl" = '''
+{"answer":"x","answered_by":{"decider":"rule","model":"rule","params":"default"},"ask_id":"a-gone","case_hash":"sha256:0000000000000000","champion":"rule","deciders":[{"answer":"x","cost":{"ms":0},"decider":"rule","status":"ok"}],"point":"p.gone","schema":"veta.journal","state_hash":"sha256:0000000000000000","time":"2026-01-01T00:00:00Z"}
+this line does not parse
+{"answer":true,"answered_by":{"decider":"rule","model":"rule","params":"default"},"ask_id":"a-dup","case_hash":"sha256:0000000000000000","champion":"rule","deciders":[{"answer":true,"cost":{"ms":0},"decider":"rule","status":"ok"}],"point":"p.binary","schema":"veta.journal","state_hash":"sha256:0000000000000000","time":"2026-01-01T00:00:00Z"}
+{"answer":"yes","answered_by":{"decider":"rule","model":"rule","params":"default"},"ask_id":"a-dup","case_hash":"sha256:0000000000000000","champion":"rule","deciders":[{"answer":"yes","cost":{"ms":0},"decider":"rule","status":"ok"}],"point":"p.choice","schema":"veta.journal","state_hash":"sha256:0000000000000000","time":"2026-01-01T00:00:00Z"}
+'''
+
+[[step]]
+command = "outcome"
+stdin = [
+  '{"schema":"veta.outcome","ask_id":"a-gone","label":12,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-dup","label":true,"source":"gate"}',
+  '{"schema":"veta.outcome","ask_id":"a-dup","label":"yes","source":"gate"}',
+]
+exit = 2
+expect = [
+  {schema = "veta.error", ask_id = "a-dup", error = "label does not fit type choice"},
+]

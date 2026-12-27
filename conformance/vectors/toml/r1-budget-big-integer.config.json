@@ -1,0 +1,24 @@
+{
+  "schema": "veta.config",
+  "stores": {
+    "local": "r"
+  },
+  "point": {
+    "p.choice": {
+      "answer": {
+        "type": "choice",
+        "values": [
+          "yes",
+          "no"
+        ]
+      },
+      "rule": {
+        "kind": "threshold",
+        "fact": "severity",
+        "at_least": 3,
+        "then": "yes",
+        "else": "no"
+      }
+    }
+  }
+}

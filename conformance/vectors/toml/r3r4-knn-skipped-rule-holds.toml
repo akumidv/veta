@@ -1,0 +1,26 @@
+# R3 — no labelled cases: the kNN is skipped and listed, the rule answers.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."knn-lexical:default"]
+kind = "knn-lexical"
+
+[point."report.is_defect"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["knn-lexical:default"]
+champion = "knn-lexical:default"
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","ask_id":"a-skip","point":"report.is_defect","case":{"text":"the loop reads the file twice"}}']
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-skip", answer = "no", answered_by = {decider = "rule", model = "rule", params = "default"}, deciders = [{decider = "rule", answer = "no", status = "ok"}, {decider = "knn-lexical", status = "skipped", reason = "no labelled cases"}]},
+]
+expect_journal = [{ask_id = "a-skip", answer = "no", champion = "knn-lexical:default", answered_by = {decider = "rule"}}]

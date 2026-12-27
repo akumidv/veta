@@ -1,0 +1,29 @@
+# R5 — a command that cannot be started is deferred `cannot start process`.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."ext:m"]
+kind = "external"
+adapter = "process"
+command = ["./missing.sh"]
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:m"]
+champion = "ext:m"
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", answer = "no", answered_by = {decider = "rule", model = "rule", params = "default"}, deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", status = "deferred", reason = "cannot start process"}]},
+]

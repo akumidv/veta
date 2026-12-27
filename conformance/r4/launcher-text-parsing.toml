@@ -1,0 +1,76 @@
+# R4.2, R7.3 — launcher text is parsed per answer type (first line, punctuation stripped, first number, JSON ranking).
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[launcher]
+command = ["./launch.sh"]
+
+[models."llm:fake"]
+kind = "llm"
+target = "fake-1"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["llm:fake"]
+champion = "llm:fake"
+
+[point."p.binary"]
+answer = {type = "binary"}
+rule = {kind = "constant", value = true}
+deciders = ["llm:fake"]
+champion = "llm:fake"
+
+[point."p.number"]
+answer = {type = "number"}
+rule = {kind = "constant", value = 1}
+deciders = ["llm:fake"]
+champion = "llm:fake"
+
+[point."p.prob"]
+answer = {type = "probability"}
+rule = {kind = "constant", value = 0.9}
+deciders = ["llm:fake"]
+champion = "llm:fake"
+
+[point."p.rank"]
+answer = {type = "ranking", items = ["a", "b", "c"]}
+rule = {kind = "constant", value = ["a", "b", "c"]}
+deciders = ["llm:fake"]
+champion = "llm:fake"
+'''
+
+[files]
+"launch.sh" = '''
+#!/bin/sh
+input=$(cat)
+case "$input" in
+  *"Answer type: choice"*) printf '\n  Yes.\nignored second line\n' ;;
+  *"Answer type: binary"*) printf 'No!\n' ;;
+  *"Answer type: number"*) printf 'about 4.25 units\n' ;;
+  *"Answer type: probability"*) printf 'Estimate 0.35\n' ;;
+  *"Answer type: ranking"*) printf '["c","a","b"]\n' ;;
+esac
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-c","point":"p.choice","case":{"text":"x"}}',
+  '{"schema":"veta.ask","ask_id":"a-b","point":"p.binary","case":{"text":"x"}}',
+  '{"schema":"veta.ask","ask_id":"a-n","point":"p.number","case":{"text":"x"}}',
+  '{"schema":"veta.ask","ask_id":"a-p","point":"p.prob","case":{"text":"x"}}',
+  '{"schema":"veta.ask","ask_id":"a-r","point":"p.rank","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-c", answer = "yes", answered_by = {decider = "llm", model = "llm:fake", params = "prompt-v1"}},
+  {schema = "veta.answer", ask_id = "a-b", answer = false, answered_by = {decider = "llm", model = "llm:fake", params = "prompt-v1"}},
+  {schema = "veta.answer", ask_id = "a-n", answer = 4.25, answered_by = {decider = "llm", model = "llm:fake", params = "prompt-v1"}},
+  {schema = "veta.answer", ask_id = "a-p", answer = 0.35, answered_by = {decider = "llm", model = "llm:fake", params = "prompt-v1"}},
+  {schema = "veta.answer", ask_id = "a-r", answer = ["c", "a", "b"], answered_by = {decider = "llm", model = "llm:fake", params = "prompt-v1"}},
+]

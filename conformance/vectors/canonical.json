@@ -1,0 +1,64 @@
+{
+  "description": "RFC 8785 (JCS) canonical JSON vectors, shared by both implementations. For each vector, canonical_json(value) must equal canonical. Expected strings come from node 24 JSON.stringify (numbers, and object keys sorted by UTF-16 code units). refused_ints are raw JSON integer texts beyond 2^53 that both implementations must refuse; they are kept as text because JSON parsing would lose their precision.",
+  "vectors": [
+    {
+      "value": 1e-07,
+      "canonical": "1e-7"
+    },
+    {
+      "value": 1e-06,
+      "canonical": "0.000001"
+    },
+    {
+      "value": 1e+21,
+      "canonical": "1e+21"
+    },
+    {
+      "value": 1e+20,
+      "canonical": "100000000000000000000"
+    },
+    {
+      "value": 0.1,
+      "canonical": "0.1"
+    },
+    {
+      "value": -0.0,
+      "canonical": "0"
+    },
+    {
+      "value": 5e-324,
+      "canonical": "5e-324"
+    },
+    {
+      "value": 1.7976931348623157e+308,
+      "canonical": "1.7976931348623157e+308"
+    },
+    {
+      "value": 1.2345678901234568e+20,
+      "canonical": "123456789012345680000"
+    },
+    {
+      "value": 9007199254740992,
+      "canonical": "9007199254740992"
+    },
+    {
+      "value": {
+        "\uffff": 2,
+        "\ud83d\ude00": 1
+      },
+      "canonical": "{\"\ud83d\ude00\":1,\"\uffff\":2}"
+    },
+    {
+      "value": "\u001f\u2028",
+      "canonical": "\"\\u001f\u2028\""
+    },
+    {
+      "value": "\u0000\b\f\n\r\t\"\\\u001f",
+      "canonical": "\"\\u0000\\b\\f\\n\\r\\t\\\"\\\\\\u001f\""
+    }
+  ],
+  "refused_ints": [
+    "9007199254740993",
+    "-9007199254740993"
+  ]
+}

@@ -1,0 +1,80 @@
+# R5.1 — with a session in the ask the budget is the session's, kept across runs: the same name stays spent,
+# another name starts fresh; an ask without a session keeps the per-process counter.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[budget]
+calls = 2
+
+[models."h:1"]
+kind = "external"
+adapter = "http"
+url = "http://127.0.0.1:{port}/ask"
+timeout_s = 5
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["h:1"]
+sampling = {remote = 1}
+'''
+
+[server]
+
+[[server.response]]
+status = 200
+body = '{"schema":"veta.answer","answer":"yes"}'
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{},"session":"s1"}',
+  '{"schema":"veta.ask","ask_id":"a-2","point":"p.t","case":{},"session":"s1"}',
+  '{"schema":"veta.ask","ask_id":"a-3","point":"p.t","case":{},"session":"s1"}',
+]
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "skipped", reason = "over budget"}]},
+]
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-4","point":"p.t","case":{},"session":"s1"}',
+  '{"schema":"veta.ask","ask_id":"a-5","point":"p.t","case":{},"session":"s2"}',
+]
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "skipped", reason = "over budget"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}]},
+]
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-6","point":"p.t","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-7","point":"p.t","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-8","point":"p.t","case":{}}',
+]
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "skipped", reason = "over budget"}]},
+]
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-9","point":"p.t","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-10","point":"p.t","case":{},"session":"s2"}',
+  '{"schema":"veta.ask","ask_id":"a-11","point":"p.t","case":{},"session":"s2"}',
+]
+expect = [
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "ok"}]},
+  {schema = "veta.answer", deciders = [{decider = "rule"}, {model = "h:1", status = "skipped", reason = "over budget"}]},
+]

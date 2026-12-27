@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veta/schemas/point.schema.json",
+  "title": "veta.point",
+  "type": "object",
+  "properties": {
+    "question": { "type": "string" },
+    "answer": { "$ref": "#/$defs/answer_type" },
+    "reads": { "type": "array", "items": { "enum": ["text", "features", "facts"] } },
+    "rule": { "$ref": "#/$defs/rule" },
+    "deciders": { "type": "array", "items": { "type": "string" } },
+    "champion": { "type": "string" },
+    "policy": { "enum": ["auto", "propose"] },
+    "stakes": { "enum": ["low", "high"] },
+    "scope": { "enum": ["project", "user"] },
+    "sampling": {
+      "type": "object",
+      "properties": {
+        "local": { "type": "number", "minimum": 0, "maximum": 1 },
+        "remote": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    }
+  },
+  "required": ["answer", "rule"],
+  "$defs": {
+    "answer_type": {
+      "type": "object",
+      "properties": {
+        "type": { "enum": ["choice", "binary", "number", "probability", "ranking"] },
+        "values": { "type": "array", "items": { "type": "string" } },
+        "items": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["type"]
+    },
+    "rule": {
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["constant", "threshold", "match", "table", "order"] },
+        "value": { "$ref": "#/$defs/value" },
+        "feature": { "type": "string" },
+        "fact": { "type": "string" },
+        "at_least": { "type": "number" },
+        "above": { "type": "number" },
+        "at_most": { "type": "number" },
+        "below": { "type": "number" },
+        "equals": { "type": "string" },
+        "in": { "type": "array", "items": { "type": "string" } },
+        "pattern": { "type": "string" },
+        "then": { "$ref": "#/$defs/value" },
+        "else": { "$ref": "#/$defs/value" },
+        "map": { "type": "object" },
+        "default": { "$ref": "#/$defs/value" }
+      },
+      "required": ["kind"]
+    },
+    "value": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "boolean" },
+        { "type": "number" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    }
+  }
+}

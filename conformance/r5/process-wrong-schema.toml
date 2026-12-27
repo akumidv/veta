@@ -1,0 +1,40 @@
+# R5 — a JSON object that is not a veta.answer is deferred `not a veta.answer`.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."ext:m"]
+kind = "external"
+adapter = "process"
+command = ["./fake.sh"]
+breaker = {failures = 100, pause_s = 60}
+
+[point."p.t"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["ext:m"]
+champion = "ext:m"
+'''
+
+[files]
+"fake.sh" = '''
+#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"schema":"veta.config","answer":"yes"}'
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-1","point":"p.t","case":{"text":"x"}}',
+]
+exit = 0
+expect = [
+  {schema = "veta.answer", ask_id = "a-1", answer = "no", answered_by = {decider = "rule", model = "rule", params = "default"}, deciders = [{decider = "rule", status = "ok", answer = "no"}, {decider = "external", model = "ext:m", status = "deferred", reason = "not a veta.answer"}]},
+]
+expect_journal = [
+  {ask_id = "a-1", answer = "no", champion = "ext:m", answered_by = {decider = "rule"}, deciders = [{decider = "rule"}, {status = "deferred", reason = "not a veta.answer"}]},
+]

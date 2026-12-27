@@ -1,0 +1,23 @@
+# R17 — the lexical kNN needs 'text': a reads list without it is refused at load.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[models."knn-lexical:default"]
+kind = "knn-lexical"
+
+[point."p.k"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "no"}
+deciders = ["knn-lexical:default"]
+reads = ["facts", "features"]
+'''
+
+[[step]]
+command = "ask"
+stdin = ['{"schema":"veta.ask","point":"p.k","case":{}}']
+exit = 2
+expect = [{schema = "veta.error", error = "point 'p.k': decider 'knn-lexical:default' needs 'text', which reads does not declare"}]

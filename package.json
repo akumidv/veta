@@ -1,0 +1,1 @@
+{"name": "veta", "version": "0.1.0", "description": "A decision module: one contract, one corpus, two implementations.", "type": "module", "bin": {"veta": "js/cli.mjs"}, "exports": "./js/index.mjs", "files": ["js", "schemas", "!js/*.test.mjs", "!js/support.mjs"], "engines": {"node": ">=22"}, "scripts": {"test": "node --test \"js/*.test.mjs\""}, "license": "Apache-2.0"}

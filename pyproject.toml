@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "veta"
+version = "0.1.0"
+description = "A decision module: it answers, journals what was asked, and learns in a reviewed cycle"
+readme = "README.md"
+# The code floor stays 3.11: the core needs only the standard library, tomllib included, and uses no
+# syntax or API newer than it (R3.2). The manifest floor is 3.12 because the akmon dev layer decides it:
+# akmon needs >=3.12, and uv refuses a dev pin whose floor sits above the project's (as in alatyr, azvedi).
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+# The core is stdlib-only by contract (README); dev tooling never reaches a consumer.
+dependencies = []
+
+[dependency-groups]
+dev = [
+    # akmon dev layer, mount mode "package" (_aitna/.akmon.toml). The declaration is the mount, pinned to
+    # the public repository so the manifest resolves anywhere: elsewhere, drop the [tool.uv.sources]
+    # override below and this tag is the mount.
+    "akmon @ git+https://github.com/akumidv/ai_akmon@v0.4.0",
+    "pytest>=8.3",
+    "jsonschema>=4",
+]
+
+[tool.uv.sources]
+# Local link for the actual version: the dev layer runs from the owner's live checkout of that same
+# repository (workspace/akmon, main) rather than the release tag behind it. An editable install, so
+# `uv run akmon` and the generated hooks read the working tree as it moves.
+akmon = { path = "../../akmon", editable = true }
+
+[project.scripts]
+veta = "veta.cli:main"
+
+[tool.setuptools]
+# The schemas are shared with the node package and live once, in schemas/; the wheel carries them inside
+# the Python package as veta/schemas, where src/veta/validate.py looks first.
+packages = ["veta", "veta.schemas"]
+package-dir = { "veta" = "src/veta", "veta.schemas" = "schemas" }
+
+[tool.setuptools.package-data]
+"veta.schemas" = ["*.json"]
+
+[tool.pytest.ini_options]
+# `install` builds and installs the package, which needs the build backend: run it with `-m install`.
+addopts = "-m 'not install'"
+markers = ["install: builds and installs the package (needs uv and its cache or a network)"]

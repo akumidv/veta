@@ -1,0 +1,41 @@
+{
+  "schema": "veta.config",
+  "stores": {
+    "local": "r"
+  },
+  "models": {
+    "knn-lexical:one": {
+      "kind": "knn-lexical",
+      "k": 1
+    },
+    "knn-lexical:two": {
+      "kind": "knn-lexical",
+      "k": 2
+    },
+    "knn-lexical:four": {
+      "kind": "knn-lexical",
+      "k": 4
+    }
+  },
+  "point": {
+    "tie.break": {
+      "answer": {
+        "type": "choice",
+        "values": [
+          "yes",
+          "no"
+        ]
+      },
+      "rule": {
+        "kind": "constant",
+        "value": "no"
+      },
+      "deciders": [
+        "knn-lexical:one",
+        "knn-lexical:two",
+        "knn-lexical:four"
+      ],
+      "champion": "knn-lexical:four"
+    }
+  }
+}

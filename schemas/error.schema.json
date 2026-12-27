@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veta/schemas/error.schema.json",
+  "title": "veta.error",
+  "type": "object",
+  "properties": {
+    "schema": { "const": "veta.error" },
+    "ask_id": { "type": "string" },
+    "error": { "type": "string" }
+  },
+  "required": ["schema", "error"]
+}

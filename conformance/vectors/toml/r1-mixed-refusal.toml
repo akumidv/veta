@@ -1,0 +1,25 @@
+# One good ask and one refused: an answer and an error in order, exit 2.
+
+config = '''
+schema = "veta.config"
+
+[stores]
+local = "r"
+
+[point."p.choice"]
+answer = {type = "choice", values = ["yes", "no"]}
+rule = {kind = "constant", value = "yes"}
+'''
+
+[[step]]
+command = "ask"
+stdin = [
+  '{"schema":"veta.ask","ask_id":"a-good","point":"p.choice","case":{}}',
+  '{"schema":"veta.ask","ask_id":"a-bad","point":"p.choice"}',
+]
+exit = 2
+expect = [
+  {schema = "veta.answer", ask_id = "a-good", answer = "yes"},
+  {schema = "veta.error", ask_id = "a-bad"},
+]
+expect_journal = [{ask_id = "a-good", answer = "yes"}]
